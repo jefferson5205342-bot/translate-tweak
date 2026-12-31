@@ -1,6 +1,7 @@
 package com.ejemplo.tweak.translate;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -33,6 +34,7 @@ public class TranslateTweak implements Tweak {
                 }
 
                 HttpURLConnection conn = null;
+                BufferedReader reader = null;
                 try {
                     String encodedQuery = URLEncoder.encode(query, "UTF-8");
                     String encodedSource = URLEncoder.encode(sourceLang, "UTF-8");
@@ -47,19 +49,27 @@ public class TranslateTweak implements Tweak {
                     conn.setReadTimeout(8000);
 
                     int status = conn.getResponseCode();
-                    BufferedReader reader = new BufferedReader(
-                            new InputStreamReader(status >= 400 ? conn.getErrorStream() : conn.getInputStream(), "UTF-8")
-                    );
+                    InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                    if (stream == null) {
+                        return Response.text("Error: HTTP " + status);
+                    }
+
+                    reader = new BufferedReader(new InputStreamReader(stream, "UTF-8"));
                     StringBuilder sb = new StringBuilder();
                     String line;
                     while ((line = reader.readLine()) != null) {
                         sb.append(line);
                     }
-                    reader.close();
                     return Response.text(sb.toString());
                 } catch (Exception e) {
                     return Response.text("Error: " + e.getMessage());
                 } finally {
+                    if (reader != null) {
+                        try {
+                            reader.close();
+                        } catch (Exception ignored) {
+                        }
+                    }
                     if (conn != null) {
                         conn.disconnect();
                     }
