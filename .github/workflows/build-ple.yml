@@ -57,17 +57,17 @@ jobs:
           PLE_BIN="ple-repo/tools/ple-cli/build/install/ple/bin/ple"
           chmod +x "$PLE_BIN"
 
-          echo "=== ple --help ==="
-          "$PLE_BIN" --help
+          echo "=== ple build ==="
+          "$PLE_BIN" build .
 
-          echo "=== Empaquetando .ple ==="
-          "$PLE_BIN" build \
-            --manifest manifest.json \
-            --jar build/translate-tweak.jar \
-            --out dist/translate-tweak.ple
+          echo "=== ple pack ==="
+          "$PLE_BIN" pack . --output dist/translate-tweak.ple
+
+          echo "=== ple verify ==="
+          "$PLE_BIN" verify dist/translate-tweak.ple --allow-untrusted || true
 
           test -s dist/translate-tweak.ple
-          ls -la dist/ build/
+          ls -la dist/ build/ build/ple/ 2>/dev/null || true
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
