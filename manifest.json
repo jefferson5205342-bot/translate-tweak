@@ -1,11 +1,13 @@
 {
+  "formatVersion": 1,
+  "sdkVersion": 1,
   "id": "com.ejemplo.tweak.translate",
   "name": "Translate Legacy Tweak",
   "version": "0.1.0",
   "author": {
     "name": "Thomas"
   },
-  "entrypoint": "com.ejemplo.tweak.translate.TranslateTweak",
+  "entryPoint": "com.ejemplo.tweak.translate.TranslateTweak",
   "intercept": [
     {
       "host": "translate.googleapis.com"
