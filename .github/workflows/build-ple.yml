@@ -48,33 +48,32 @@ jobs:
       - name: Build ple-cli
         run: |
           set -e
-          (cd ple-repo && ./gradlew :tools:ple-cli:installDist --no-daemon)
+          (cd ple-repo && ./gradlew :tools:ple-cli:installDist --no-daemon --stacktrace)
+          test -x ple-repo/tools/ple-cli/build/install/ple/bin/ple
 
       - name: Package .ple artifact
         run: |
           set -e
-          PLE_INSTALL="ple-repo/tools/ple-cli/build/install/ple"
-          PLE_BIN="$PLE_INSTALL/bin/ple"
+          PLE_BIN="ple-repo/tools/ple-cli/build/install/ple/bin/ple"
           chmod +x "$PLE_BIN"
 
           echo "=== ple --help ==="
-          "$PLE_BIN" --help || true
+          "$PLE_BIN" --help
 
-          echo "=== Probando empaquetado ==="
+          echo "=== Empaquetando .ple ==="
           "$PLE_BIN" build \
             --manifest manifest.json \
             --jar build/translate-tweak.jar \
-            --out dist/translate-tweak.ple || \
-          "$PLE_BIN" pack . --out dist/translate-tweak.ple || true
+            --out dist/translate-tweak.ple
 
+          test -s dist/translate-tweak.ple
           ls -la dist/ build/
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ple-build-output
-          if-no-files-found: warn
           path: |
             manifest.json
             build/translate-tweak.jar
-            dist/**
+            dist/*.ple
