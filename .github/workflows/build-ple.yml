@@ -6,6 +6,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - name: Checkout tweak repo
         uses: actions/checkout@v4
@@ -22,15 +23,20 @@ jobs:
           repository: Basket5125/ProjectLegacy
           path: ple-repo
 
+      - name: Print Tweak interface
+        run: |
+          find ple-repo -maxdepth 6 -name "Tweak.java" -exec head -n 80 {} + || true
+
       - name: Compile SDK + Tweak
         run: |
+          set -e
           mkdir -p build/classes
-          SDK_JARS=$(find ple-repo -name "*.jar" ! -name "gradle-wrapper.jar" | tr '\n' ':' | sed 's/:$//')
+          SDK_JARS=$(find ple-repo -maxdepth 4 -name "*.jar" ! -name "gradle-wrapper.jar" | tr '\n' ':' | sed 's/:$//')
           CP="build/classes"
           [ -n "$SDK_JARS" ] && CP="$CP:$SDK_JARS"
 
-          SDK_FILES=$(find ple-repo -path "*/src/main/java/net/ple/sdk/*.java" -o -path "*/src/main/java/net/ple/sdk/**/*.java" 2>/dev/null | sort -u || true)
-          if [ -z "$SDK_FILES" ]; then
+          SDK_FILES=$(find ple-repo -path "*/src/main/java/net/ple/sdk/*.java" 2>/dev/null | sort -u || true)
+          if [ -z "$SDK_FILES" ] && [ -d ple-repo/sdk/src/main/java ]; then
             SDK_FILES=$(find ple-repo/sdk/src/main/java -name "*.java" 2>/dev/null | sort -u || true)
           fi
 
