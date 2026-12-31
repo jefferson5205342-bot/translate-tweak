@@ -6,7 +6,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - name: Checkout tweak repo
         uses: actions/checkout@v4
@@ -45,13 +45,14 @@ jobs:
 
           jar cf build/translate-tweak.jar -C build/classes .
 
-      - name: Inspect ple-cli directory and docs
+      - name: Build and inspect ple-cli
         run: |
           set -e
-          ls -laR ple-repo/tools/ple-cli
-          echo "=== ple-cli.md ==="
-          cat ple-repo/docs/ple-cli.md 2>/dev/null | head -n 120 || true
-          ls -la build/
+          echo "=== build.gradle.kts ==="
+          cat ple-repo/tools/ple-cli/build.gradle.kts
+          echo "=== Compilando ple-cli ==="
+          (cd ple-repo && ./gradlew :tools:ple-cli:build --no-daemon)
+          find ple-repo/tools/ple-cli/build -maxdepth 4 -type f 2>/dev/null || true
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
