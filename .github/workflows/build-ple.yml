@@ -45,14 +45,27 @@ jobs:
 
           jar cf build/translate-tweak.jar -C build/classes .
 
-      - name: Build and inspect ple-cli
+      - name: Build ple-cli
         run: |
           set -e
-          echo "=== build.gradle.kts ==="
-          cat ple-repo/tools/ple-cli/build.gradle.kts
-          echo "=== Compilando ple-cli ==="
-          (cd ple-repo && ./gradlew :tools:ple-cli:build --no-daemon)
-          find ple-repo/tools/ple-cli/build -maxdepth 4 -type f 2>/dev/null || true
+          (cd ple-repo && ./gradlew :tools:ple-cli:installDist --no-daemon)
+
+      - name: Package .ple artifact
+        run: |
+          set -e
+          PLE_BIN="ple-repo/tools/ple-cli/build/install/ple-cli/bin/ple"
+          [ -x "$PLE_BIN" ] || PLE_BIN="ple-repo/tools/ple-cli/build/scripts/ple"
+          chmod +x "$PLE_BIN"
+
+          mkdir -p dist
+          "$PLE_BIN" --help || true
+          "$PLE_BIN" build \
+            --manifest manifest.json \
+            --jar build/translate-tweak.jar \
+            --out dist/translate-tweak.ple || \
+          "$PLE_BIN" pack . --out dist/translate-tweak.ple || true
+
+          ls -la dist/ build/
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -61,3 +74,4 @@ jobs:
           path: |
             manifest.json
             build/translate-tweak.jar
+            dist/**
