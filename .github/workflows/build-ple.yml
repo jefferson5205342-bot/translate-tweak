@@ -22,21 +22,28 @@ jobs:
           repository: Basket5125/ProjectLegacy
           path: ple-repo
 
-      - name: Inspect SDK and build tools
+      - name: Find SDK sources and CLI help
         run: |
-          ls -la
-          find ple-repo -maxdepth 4 -name "*.jar" -o -name "ple*" 2>/dev/null || true
-          which d8 || find /usr -name "d8" 2>/dev/null || true
+          find ple-repo -path "*/net/ple/sdk/*" -o -name "*Tweak*.java" 2>/dev/null || true
+          ls -la ple-repo/tools/ || true
+          cat ple-repo/docs/ple-cli.md 2>/dev/null | head -n 60 || true
 
-      - name: Compile Java sources
+      - name: Compile SDK + Tweak
         run: |
           mkdir -p build/classes
-          SDK_JARS=$(find ple-repo -name "*.jar" | tr '\n' ':' | sed 's/:$//')
-          if [ -n "$SDK_JARS" ]; then
-            javac -source 1.7 -target 1.7 -cp "$SDK_JARS" -d build/classes src/main/java/com/ejemplo/tweak/translate/TranslateTweak.java
-          else
-            javac -source 1.7 -target 1.7 -d build/classes src/main/java/com/ejemplo/tweak/translate/TranslateTweak.java
+          SDK_SRC_ROOT=$(find ple-repo -type d -path "*/src/main/java" | head -n 1 || true)
+          SDK_JARS=$(find ple-repo -name "*.jar" ! -name "gradle-wrapper.jar" | tr '\n' ':' | sed 's/:$//')
+          CP="build/classes"
+          [ -n "$SDK_JARS" ] && CP="$CP:$SDK_JARS"
+
+          SDK_FILES=$(find ple-repo -path "*/net/ple/sdk/*.java" 2>/dev/null || true)
+          if [ -n "$SDK_FILES" ]; then
+            javac -Xlint:-options -source 1.7 -target 1.7 -cp "$CP" -d build/classes $SDK_FILES
           fi
+
+          javac -Xlint:-options -source 1.7 -target 1.7 -cp "$CP" -d build/classes \
+            src/main/java/com/ejemplo/tweak/translate/TranslateTweak.java
+
           jar cf build/translate-tweak.jar -C build/classes .
 
       - name: Upload build artifacts
