@@ -7,7 +7,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo
+      - name: Checkout tweak repo
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -16,8 +16,33 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Check project files
+      - name: Checkout ProjectLegacy SDK/CLI
+        uses: actions/checkout@v4
+        with:
+          repository: Basket5125/ProjectLegacy
+          path: ple-repo
+
+      - name: Inspect SDK and build tools
         run: |
-          java -version
           ls -la
-          ls -la src/main/java/com/ejemplo/tweak/translate/ || true
+          find ple-repo -maxdepth 4 -name "*.jar" -o -name "ple*" 2>/dev/null || true
+          which d8 || find /usr -name "d8" 2>/dev/null || true
+
+      - name: Compile Java sources
+        run: |
+          mkdir -p build/classes
+          SDK_JARS=$(find ple-repo -name "*.jar" | tr '\n' ':' | sed 's/:$//')
+          if [ -n "$SDK_JARS" ]; then
+            javac -source 1.7 -target 1.7 -cp "$SDK_JARS" -d build/classes src/main/java/com/ejemplo/tweak/translate/TranslateTweak.java
+          else
+            javac -source 1.7 -target 1.7 -d build/classes src/main/java/com/ejemplo/tweak/translate/TranslateTweak.java
+          fi
+          jar cf build/translate-tweak.jar -C build/classes .
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ple-build-output
+          path: |
+            manifest.json
+            build/translate-tweak.jar
