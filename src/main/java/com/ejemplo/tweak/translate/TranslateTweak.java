@@ -69,6 +69,6 @@ public class TranslateTweak implements Tweak {
     }
 
     @Override
-    public void onUnload() {
+    public void onDisable() {
     }
 }
