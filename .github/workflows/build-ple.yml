@@ -53,39 +53,21 @@ jobs:
       - name: Inspect and run ple-cli
         run: |
           set -e
-          echo "=== Gradle mainClass ==="
-          grep -nE "mainClass|Main-Class|application|archiveBaseName" ple-repo/tools/ple-cli/build.gradle.kts || true
+          echo "=== Buscando binarios de installDist ==="
+          find ple-repo/tools/ple-cli/build -maxdepth 5 \( -path "*/bin/*" -o -name "*.jar" \) | sort
 
-          echo "=== Installed & libs ==="
-          ls -la ple-repo/tools/ple-cli/build/libs/ || true
-          ls -la ple-repo/tools/ple-cli/build/install/ple-cli/lib/ || true
+          INSTALL_DIR=$(find ple-repo/tools/ple-cli/build -maxdepth 3 -type d -name "install" -o -path "*/install/*" | head -n 1 || true)
+          echo "INSTALL_DIR=$INSTALL_DIR"
 
-          CLI_JAR=$(find ple-repo/tools/ple-cli/build/install/ple-cli/lib -name "ple-cli*.jar" | head -n 1)
-          echo "CLI_JAR=$CLI_JAR"
-          if [ -n "$CLI_JAR" ]; then
-            unzip -p "$CLI_JAR" META-INF/MANIFEST.MF || true
-          fi
+          # Armar classpath con ple-cli + módulos internos compilados por Gradle
+          CP="ple-repo/tools/ple-cli/build/libs/ple-cli-0.1.6.jar"
+          for mod in sdk pki format; do
+            MOD_JAR=$(find "ple-repo/$mod/build/libs" -maxdepth 1 -name "*.jar" 2>/dev/null | head -n 1 || true)
+            [ -n "$MOD_JAR" ] && CP="$CP:$MOD_JAR"
+          done
+          SHADOW_JAR=$(find ple-repo/third-party/bouncycastle/build/libs -maxdepth 1 -name "*.jar" 2>/dev/null | head -n 1 || true)
+          [ -n "$SHADOW_JAR" ] && CP="$CP:$SHADOW_JAR"
 
-          PLE_BIN="ple-repo/tools/ple-cli/build/install/ple-cli/bin/ple"
-          chmod +x "$PLE_BIN"
-
-          echo "=== Trying ple --help ==="
-          "$PLE_BIN" --help
-
-          echo "=== Packaging .ple ==="
-          "$PLE_BIN" build \
-            --manifest manifest.json \
-            --jar build/translate-tweak.jar \
-            --out dist/translate-tweak.ple
-
-          ls -la dist/ build/
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ple-build-output
-          if-no-files-found: warn
-          path: |
-            manifest.json
-            build/translate-tweak.jar
-            dist/*.ple
+          # Si existe carpeta lib de installDist, agregar sus dependencias
+          LIB_DIR=$(find ple-repo/tools/ple-cli/build -type d -name "lib" -path "*install*" | head -n 1 || true)
+          if [ -n "$LIB_DIR" ]; then
