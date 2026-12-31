@@ -1,0 +1,27 @@
+{
+  "formatVersion": 1,
+  "id": "net.ejemplo.translate-legacy",
+  "name": "Translate Legacy Tweak",
+  "version": "0.1.0",
+  "author": "Tommy",
+  "description": "Tweak para restaurar Google Translate 2013-2014",
+  "sdkVersion": 1,
+  "android": {
+    "minSdk": 9
+  },
+  "entryPoint": "com.ejemplo.tweak.translate.TranslateTweak",
+  "targets": [
+    {
+      "package": "com.google.android.apps.translate"
+    }
+  ],
+  "intercept": [
+    {
+      "host": "translate.googleapis.com",
+      "schemes": ["http", "https"],
+      "port": 443,
+      "path": "/translate_a/",
+      "mode": "handle"
+    }
+  ]
+}
