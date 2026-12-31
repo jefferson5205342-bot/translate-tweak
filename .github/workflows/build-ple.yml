@@ -26,7 +26,7 @@ jobs:
           path: ple-repo
           fetch-depth: 1
 
-      - name: Select single SDK source
+      - name: Read PLE docs and SDK contract
         run: |
           set -e
           SDK_ROOT=""
@@ -46,32 +46,12 @@ jobs:
 
           echo "SDK_ROOT=$SDK_ROOT"
           test -n "$SDK_ROOT"
-          echo "=== Tweak.java completo ==="
+
+          echo "=== Docs en ple-repo ==="
+          find ple-repo/docs -type f 2>/dev/null || true
+
+          echo "=== Tweak.java ==="
           cat "$SDK_ROOT/net/ple/sdk/Tweak.java"
-          echo "SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-      - name: Compile SDK + Tweak
-        run: |
-          set -e
-          rm -rf build
-          mkdir -p build/classes
-
-          SDK_JARS=$(find ple-repo/libs ple-repo/sdk/libs -maxdepth 2 -name "*.jar" 2>/dev/null | sort -u | tr '\n' ':' | sed 's/:$//')
-          CP="build/classes"
-          [ -n "$SDK_JARS" ] && CP="$CP:$SDK_JARS"
-
-          javac --release 8 -cp "$CP" -d build/classes \
-            $(find "$SDK_ROOT/net/ple/sdk" -name "*.java" | sort -u)
-
-          javac --release 8 -cp "$CP" -d build/classes \
-            src/main/java/com/ejemplo/tweak/translate/TranslateTweak.java
-
-          jar cf build/translate-tweak.jar -C build/classes .
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ple-build-output
-          path: |
-            manifest.json
-            build/translate-tweak.jar
+          echo "=== Ejemplos / guías de tweaks ==="
+          grep -rnE "onLoad|onUnload|onDisable|implements Tweak" ple-repo/docs ple-repo/sdk 2>/dev/null | head -n 60 || true
