@@ -10,6 +10,8 @@ jobs:
     steps:
       - name: Checkout tweak repo
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Setup Java 17
         uses: actions/setup-java@v5
@@ -22,27 +24,45 @@ jobs:
         with:
           repository: Basket5125/ProjectLegacy
           path: ple-repo
+          fetch-depth: 1
 
-      - name: Print Tweak interface
+      - name: Select single SDK source
         run: |
-          find ple-repo -maxdepth 6 -name "Tweak.java" -exec head -n 80 {} + || true
+          set -e
+          SDK_ROOT=""
+          for candidate in \
+            "ple-repo/sdk/src/main/java" \
+            "ple-repo/src/main/java"
+          do
+            if [ -d "$candidate/net/ple/sdk" ]; then
+              SDK_ROOT="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDK_ROOT" ]; then
+            SDK_ROOT=$(find ple-repo -path "*/net/ple/sdk/Tweak.java" ! -path "*/test/*" | head -n 1 | sed 's|/net/ple/sdk/Tweak.java||')
+          fi
+
+          echo "SDK_ROOT=$SDK_ROOT"
+          test -n "$SDK_ROOT"
+          echo "=== Tweak.java activo ==="
+          grep -nE "interface Tweak|void on(Load|Disable|Unload)" "$SDK_ROOT/net/ple/sdk/Tweak.java" || cat "$SDK_ROOT/net/ple/sdk/Tweak.java"
+          echo "SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
       - name: Compile SDK + Tweak
         run: |
           set -e
+          rm -rf build
           mkdir -p build/classes
-          SDK_JARS=$(find ple-repo -maxdepth 4 -name "*.jar" ! -name "gradle-wrapper.jar" | tr '\n' ':' | sed 's/:$//')
+
+          # Solo JARs externos fuera de gradle-wrapper y build/test de ple-repo
+          SDK_JARS=$(find ple-repo/libs ple-repo/sdk/libs -maxdepth 2 -name "*.jar" 2>/dev/null | sort -u | tr '\n' ':' | sed 's/:$//')
           CP="build/classes"
           [ -n "$SDK_JARS" ] && CP="$CP:$SDK_JARS"
 
-          SDK_FILES=$(find ple-repo -path "*/src/main/java/net/ple/sdk/*.java" 2>/dev/null | sort -u || true)
-          if [ -z "$SDK_FILES" ] && [ -d ple-repo/sdk/src/main/java ]; then
-            SDK_FILES=$(find ple-repo/sdk/src/main/java -name "*.java" 2>/dev/null | sort -u || true)
-          fi
-
-          if [ -n "$SDK_FILES" ]; then
-            javac --release 8 -cp "$CP" -d build/classes $SDK_FILES
-          fi
+          javac --release 8 -cp "$CP" -d build/classes \
+            $(find "$SDK_ROOT/net/ple/sdk" -name "*.java" | sort -u)
 
           javac --release 8 -cp "$CP" -d build/classes \
             src/main/java/com/ejemplo/tweak/translate/TranslateTweak.java
