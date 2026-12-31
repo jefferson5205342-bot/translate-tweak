@@ -45,6 +45,13 @@ jobs:
 
           jar cf build/translate-tweak.jar -C build/classes .
 
+      - name: Package PLE with ple-cli
+        run: |
+          set -e
+          chmod +x ple-repo/tools/ple-cli || true
+          ple-repo/tools/ple-cli --help || true
+          ls -la build/
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
