@@ -46,8 +46,8 @@ jobs:
 
           echo "SDK_ROOT=$SDK_ROOT"
           test -n "$SDK_ROOT"
-          echo "=== Tweak.java activo ==="
-          grep -nE "interface Tweak|void on(Load|Disable|Unload)" "$SDK_ROOT/net/ple/sdk/Tweak.java" || cat "$SDK_ROOT/net/ple/sdk/Tweak.java"
+          echo "=== Tweak.java completo ==="
+          cat "$SDK_ROOT/net/ple/sdk/Tweak.java"
           echo "SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
       - name: Compile SDK + Tweak
@@ -56,7 +56,6 @@ jobs:
           rm -rf build
           mkdir -p build/classes
 
-          # Solo JARs externos fuera de gradle-wrapper y build/test de ple-repo
           SDK_JARS=$(find ple-repo/libs ple-repo/sdk/libs -maxdepth 2 -name "*.jar" 2>/dev/null | sort -u | tr '\n' ':' | sed 's/:$//')
           CP="build/classes"
           [ -n "$SDK_JARS" ] && CP="$CP:$SDK_JARS"
