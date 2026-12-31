@@ -1,16 +1,15 @@
 package com.ejemplo.tweak.translate;
 
-import net.ple.sdk.Handler;
-import net.ple.sdk.Request;
-import net.ple.sdk.Response;
-import net.ple.sdk.Tweak;
-import net.ple.sdk.TweakContext;
-
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import net.ple.sdk.Handler;
+import net.ple.sdk.Request;
+import net.ple.sdk.Response;
+import net.ple.sdk.Tweak;
+import net.ple.sdk.TweakContext;
 
 public class TranslateTweak implements Tweak {
 
@@ -19,45 +18,57 @@ public class TranslateTweak implements Tweak {
         ctx.router().get("translate.googleapis.com", "/translate_a/single", new Handler() {
             @Override
             public Response handle(Request request) {
+                String query = request.queryParam("q");
+                String sourceLang = request.queryParam("sl");
+                String targetLang = request.queryParam("tl");
+
+                if (query == null || query.isEmpty()) {
+                    return Response.text("[]");
+                }
+                if (sourceLang == null || sourceLang.isEmpty()) {
+                    sourceLang = "auto";
+                }
+                if (targetLang == null || targetLang.isEmpty()) {
+                    targetLang = "es";
+                }
+
+                HttpURLConnection conn = null;
                 try {
-                    String q = request.queryParam("q");
-                    String sl = request.queryParam("sl");
-                    String tl = request.queryParam("tl");
-
-                    if (q == null || q.length() == 0) {
-                        return Response.text("[]");
-                    }
-                    if (sl == null || sl.length() == 0) {
-                        sl = "auto";
-                    }
-                    if (tl == null || tl.length() == 0) {
-                        tl = "es";
-                    }
-
-                    String encodedQ = URLEncoder.encode(q, "UTF-8");
+                    String encodedQuery = URLEncoder.encode(query, "UTF-8");
+                    String encodedSource = URLEncoder.encode(sourceLang, "UTF-8");
+                    String encodedTarget = URLEncoder.encode(targetLang, "UTF-8");
                     String endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl="
-                            + sl + "&tl=" + tl + "&dt=t&q=" + encodedQ;
+                            + encodedSource + "&tl=" + encodedTarget + "&dt=t&q=" + encodedQuery;
 
-                    HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+                    URL url = new URL(endpoint);
+                    conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(10000);
-                    conn.setReadTimeout(10000);
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
 
+                    int status = conn.getResponseCode();
                     BufferedReader reader = new BufferedReader(
-                            new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                            new InputStreamReader(status >= 400 ? conn.getErrorStream() : conn.getInputStream(), "UTF-8")
+                    );
                     StringBuilder sb = new StringBuilder();
                     String line;
                     while ((line = reader.readLine()) != null) {
                         sb.append(line);
                     }
                     reader.close();
-                    conn.disconnect();
-
                     return Response.text(sb.toString());
                 } catch (Exception e) {
                     return Response.text("Error: " + e.getMessage());
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
                 }
             }
         });
+    }
+
+    @Override
+    public void onUnload() {
     }
 }
