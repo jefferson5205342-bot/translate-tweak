@@ -29,8 +29,8 @@ jobs:
       - name: Compile SDK + Tweak
         run: |
           set -e
-          rm -rf build
-          mkdir -p build/classes
+          rm -rf build dist
+          mkdir -p build/classes dist
 
           SDK_ROOT="ple-repo/sdk/src/main/java"
           SDK_JARS=$(find ple-repo/libs ple-repo/sdk/libs -maxdepth 2 -name "*.jar" 2>/dev/null | sort -u | tr '\n' ':' | sed 's/:$//')
@@ -50,20 +50,33 @@ jobs:
           set -e
           (cd ple-repo && ./gradlew :tools:ple-cli:installDist --no-daemon)
 
-      - name: Package .ple artifact
+      - name: Inspect and run ple-cli
         run: |
           set -e
+          echo "=== Gradle mainClass ==="
+          grep -nE "mainClass|Main-Class|application|archiveBaseName" ple-repo/tools/ple-cli/build.gradle.kts || true
+
+          echo "=== Installed & libs ==="
+          ls -la ple-repo/tools/ple-cli/build/libs/ || true
+          ls -la ple-repo/tools/ple-cli/build/install/ple-cli/lib/ || true
+
+          CLI_JAR=$(find ple-repo/tools/ple-cli/build/install/ple-cli/lib -name "ple-cli*.jar" | head -n 1)
+          echo "CLI_JAR=$CLI_JAR"
+          if [ -n "$CLI_JAR" ]; then
+            unzip -p "$CLI_JAR" META-INF/MANIFEST.MF || true
+          fi
+
           PLE_BIN="ple-repo/tools/ple-cli/build/install/ple-cli/bin/ple"
-          [ -x "$PLE_BIN" ] || PLE_BIN="ple-repo/tools/ple-cli/build/scripts/ple"
           chmod +x "$PLE_BIN"
 
-          mkdir -p dist
-          "$PLE_BIN" --help || true
+          echo "=== Trying ple --help ==="
+          "$PLE_BIN" --help
+
+          echo "=== Packaging .ple ==="
           "$PLE_BIN" build \
             --manifest manifest.json \
             --jar build/translate-tweak.jar \
-            --out dist/translate-tweak.ple || \
-          "$PLE_BIN" pack . --out dist/translate-tweak.ple || true
+            --out dist/translate-tweak.ple
 
           ls -la dist/ build/
 
@@ -71,7 +84,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ple-build-output
+          if-no-files-found: warn
           path: |
             manifest.json
             build/translate-tweak.jar
-            dist/**
+            dist/*.ple
