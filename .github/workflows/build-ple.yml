@@ -50,24 +50,31 @@ jobs:
           set -e
           (cd ple-repo && ./gradlew :tools:ple-cli:installDist --no-daemon)
 
-      - name: Inspect and run ple-cli
+      - name: Package .ple artifact
         run: |
           set -e
-          echo "=== Buscando binarios de installDist ==="
-          find ple-repo/tools/ple-cli/build -maxdepth 5 \( -path "*/bin/*" -o -name "*.jar" \) | sort
+          PLE_INSTALL="ple-repo/tools/ple-cli/build/install/ple"
+          PLE_BIN="$PLE_INSTALL/bin/ple"
+          chmod +x "$PLE_BIN"
 
-          INSTALL_DIR=$(find ple-repo/tools/ple-cli/build -maxdepth 3 -type d -name "install" -o -path "*/install/*" | head -n 1 || true)
-          echo "INSTALL_DIR=$INSTALL_DIR"
+          echo "=== ple --help ==="
+          "$PLE_BIN" --help || true
 
-          # Armar classpath con ple-cli + módulos internos compilados por Gradle
-          CP="ple-repo/tools/ple-cli/build/libs/ple-cli-0.1.6.jar"
-          for mod in sdk pki format; do
-            MOD_JAR=$(find "ple-repo/$mod/build/libs" -maxdepth 1 -name "*.jar" 2>/dev/null | head -n 1 || true)
-            [ -n "$MOD_JAR" ] && CP="$CP:$MOD_JAR"
-          done
-          SHADOW_JAR=$(find ple-repo/third-party/bouncycastle/build/libs -maxdepth 1 -name "*.jar" 2>/dev/null | head -n 1 || true)
-          [ -n "$SHADOW_JAR" ] && CP="$CP:$SHADOW_JAR"
+          echo "=== Probando empaquetado ==="
+          "$PLE_BIN" build \
+            --manifest manifest.json \
+            --jar build/translate-tweak.jar \
+            --out dist/translate-tweak.ple || \
+          "$PLE_BIN" pack . --out dist/translate-tweak.ple || true
 
-          # Si existe carpeta lib de installDist, agregar sus dependencias
-          LIB_DIR=$(find ple-repo/tools/ple-cli/build -type d -name "lib" -path "*install*" | head -n 1 || true)
-          if [ -n "$LIB_DIR" ]; then
+          ls -la dist/ build/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ple-build-output
+          if-no-files-found: warn
+          path: |
+            manifest.json
+            build/translate-tweak.jar
+            dist/**
