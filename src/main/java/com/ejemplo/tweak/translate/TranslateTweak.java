@@ -6,16 +6,17 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import net.ple.sdk.AbstractTweak;
 import net.ple.sdk.Handler;
 import net.ple.sdk.Request;
 import net.ple.sdk.Response;
-import net.ple.sdk.Tweak;
 import net.ple.sdk.TweakContext;
 
-public class TranslateTweak implements Tweak {
+public class TranslateTweak extends AbstractTweak {
 
     @Override
     public void onLoad(final TweakContext ctx) throws Exception {
+        super.onLoad(ctx);
         ctx.router().get("translate.googleapis.com", "/translate_a/single", new Handler() {
             @Override
             public Response handle(Request request) {
@@ -76,9 +77,5 @@ public class TranslateTweak implements Tweak {
                 }
             }
         });
-    }
-
-    @Override
-    public void onDisable() {
     }
 }
