@@ -35,7 +35,8 @@ public class TranslateTweak extends AbstractTweak {
             registerTranslateHandler(ctx, host, "/translate_a/t");
             registerLanguagesHandler(ctx, host, "/translate_a/l");
             registerHandwritingHandler(ctx, host, "/translate_a/hw");
-            registerTtsHandler(ctx, host, "/translate_tts");
+            registerNoopHandler(ctx, host, "/translate_tts");
+            registerNoopHandler(ctx, host, "/gen204");
         }
     }
 
@@ -116,7 +117,7 @@ public class TranslateTweak extends AbstractTweak {
         registerPostIfSupported(ctx.router(), host, path, hwHandler);
     }
 
-    private void registerTtsHandler(final TweakContext ctx, final String host, final String path) {
+    private void registerNoopHandler(final TweakContext ctx, final String host, final String path) {
         ctx.router().get(host, path, new Handler() {
             @Override
             public Response handle(Request request) {
