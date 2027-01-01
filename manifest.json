@@ -1,14 +1,18 @@
 {
   "formatVersion": 1,
   "sdkVersion": 1,
-  "id": "com.ejemplo.tweak.translate",
-  "name": "Translate Legacy Tweak",
-  "version": "0.1.0",
+  "id": "com.google.translate.revival",
+  "name": "Google Translate Revival",
+  "description": "Este es un proyecto que busca revivir las versiones 2x o 3x de Google Traductor, en el momento esta en fase beta (puede ser inestable) con las actualizaciones puede ser estable.",
+  "version": "0.1.1",
   "author": {
     "name": "Thomas"
   },
-  "entryPoint": "com.ejemplo.tweak.translate.TranslateTweak",
+  "entryPoint": "com.google.translate.revival.TranslateTweak",
   "intercept": [
+    {
+      "host": "translate.google.com"
+    },
     {
       "host": "translate.googleapis.com"
     }
