@@ -41,7 +41,7 @@ jobs:
             $(find "$SDK_ROOT/net/ple/sdk" -name "*.java" | sort -u)
 
           javac --release 8 -cp "$CP" -d build/classes \
-            src/main/java/com/ejemplo/tweak/translate/TranslateTweak.java
+            src/main/java/com/google/translate/revival/TranslateTweak.java
 
           jar cf build/translate-tweak.jar -C build/classes .
 
