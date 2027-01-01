@@ -1,10 +1,5 @@
 package com.google.translate.revival;
 
-import android.content.Context;
-import android.media.MediaPlayer;
-import android.os.Handler;
-import android.os.Looper;
-import android.speech.tts.TextToSpeech;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -15,8 +10,8 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import net.ple.sdk.AbstractTweak;
+import net.ple.sdk.Handler;
 import net.ple.sdk.Request;
 import net.ple.sdk.Response;
 import net.ple.sdk.TweakContext;
@@ -35,15 +30,11 @@ public class TranslateTweak extends AbstractTweak {
 
     private String proxyUrl = "";
     private boolean fallbackLegacy = true;
-    private TextToSpeech localTts;
-    private boolean ttsReady = false;
-    private final android.os.Handler mainHandler = new android.os.Handler(Looper.getMainLooper());
 
     @Override
     public void onLoad(final TweakContext ctx) throws Exception {
         super.onLoad(ctx);
         loadSettings(ctx);
-        initLocalTts(ctx);
 
         for (String host : HOSTS) {
             registerTranslateHandler(ctx, host, "/translate_a/single");
@@ -53,39 +44,6 @@ public class TranslateTweak extends AbstractTweak {
             registerTtsHandler(ctx, host, "/translate_tts");
             registerNoopHandler(ctx, host, "/gen204");
         }
-    }
-
-    private void initLocalTts(final TweakContext ctx) {
-        try {
-            Context androidCtx = resolveAndroidContext(ctx);
-            if (androidCtx == null) {
-                return;
-            }
-            localTts = new TextToSpeech(androidCtx, new TextToSpeech.OnInitListener() {
-                @Override
-                public void onInit(int status) {
-                    ttsReady = (status == TextToSpeech.SUCCESS);
-                }
-            });
-        } catch (Exception ignored) {
-        }
-    }
-
-    private Context resolveAndroidContext(final TweakContext ctx) {
-        if (ctx == null) {
-            return null;
-        }
-        String[] methods = {"getContext", "getApplicationContext", "context"};
-        for (String m : methods) {
-            try {
-                Object res = ctx.getClass().getMethod(m).invoke(ctx);
-                if (res instanceof Context) {
-                    return (Context) res;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return null;
     }
 
     private void loadSettings(final TweakContext ctx) {
@@ -109,7 +67,7 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private void registerTranslateHandler(final TweakContext ctx, final String host, final String path) {
-        ctx.router().get(host, path, new net.ple.sdk.Handler() {
+        ctx.router().get(host, path, new Handler() {
             @Override
             public Response handle(Request request) {
                 String query = request.queryParam("q");
@@ -156,13 +114,12 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private void registerTtsHandler(final TweakContext ctx, final String host, final String path) {
-        ctx.router().get(host, path, new net.ple.sdk.Handler() {
+        ctx.router().get(host, path, new Handler() {
             @Override
             public Response handle(Request request) {
                 String text = request.queryParam("q");
                 String lang = defaultIfEmpty(request.queryParam("tl"), "es");
 
-                // 1) Si hay proxyUrl, intentamos obtener MP3 real desde el proxy
                 if (proxyUrl != null && !proxyUrl.isEmpty()) {
                     try {
                         String baseTts = proxyUrl.replace("/translate_a/single", "/translate_tts");
@@ -178,48 +135,9 @@ public class TranslateTweak extends AbstractTweak {
                     } catch (Exception ignored) {
                     }
                 }
-
-                // 2) Sin proxy (o si falla el audio remoto): disparamos TTS local en el S3 Mini
-                if (text != null && !text.trim().isEmpty()) {
-                    speakLocal(text.trim(), lang);
-                }
                 return Response.text("");
             }
         });
-    }
-
-    private void speakLocal(final String text, final String lang) {
-        if (localTts == null || !ttsReady) {
-            return;
-        }
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Locale locale = localeFromLang(lang);
-                    localTts.setLanguage(locale);
-                    localTts.speak(text, TextToSpeech.QUEUE_FLUSH, null);
-                } catch (Exception ignored) {
-                }
-            }
-        });
-    }
-
-    private Locale localeFromLang(final String lang) {
-        if (lang == null || lang.isEmpty()) {
-            return Locale.getDefault();
-        }
-        String lower = lang.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("es")) {
-            return new Locale("es", "ES");
-        }
-        if (lower.startsWith("en")) {
-            return Locale.US;
-        }
-        if (lower.startsWith("fr")) {
-            return Locale.FRANCE;
-        }
-        return new Locale(lower);
     }
 
     private Response fallbackOrEmptyV2(final String query, final String sourceLang) {
@@ -423,7 +341,7 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private void registerLanguagesHandler(final TweakContext ctx, final String host, final String path) {
-        ctx.router().get(host, path, new net.ple.sdk.Handler() {
+        ctx.router().get(host, path, new Handler() {
             @Override
             public Response handle(Request request) {
                 String payload = "1("
@@ -436,7 +354,7 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private void registerHandwritingHandler(final TweakContext ctx, final String host, final String path) {
-        final net.ple.sdk.Handler hwHandler = new net.ple.sdk.Handler() {
+        final Handler hwHandler = new Handler() {
             @Override
             public Response handle(Request request) {
                 return Response.text("[\"SUCCESS\",[]]");
@@ -448,7 +366,7 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private void registerNoopHandler(final TweakContext ctx, final String host, final String path) {
-        ctx.router().get(host, path, new net.ple.sdk.Handler() {
+        ctx.router().get(host, path, new Handler() {
             @Override
             public Response handle(Request request) {
                 return Response.text("");
@@ -457,20 +375,20 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private void registerPostIfSupported(
-            final Object router, final String host, final String path, final net.ple.sdk.Handler handler) {
+            final Object router, final String host, final String path, final Handler handler) {
         if (router == null) {
             return;
         }
         try {
             Method postMethod = router.getClass().getMethod(
-                    "post", String.class, String.class, net.ple.sdk.Handler.class);
+                    "post", String.class, String.class, Handler.class);
             postMethod.invoke(router, host, path, handler);
             return;
         } catch (Exception ignored) {
         }
         try {
             Method routeMethod = router.getClass().getMethod(
-                    "route", String.class, String.class, String.class, net.ple.sdk.Handler.class);
+                    "route", String.class, String.class, String.class, Handler.class);
             routeMethod.invoke(router, "POST", host, path, handler);
         } catch (Exception ignored) {
         }
