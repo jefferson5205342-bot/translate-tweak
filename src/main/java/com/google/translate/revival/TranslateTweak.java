@@ -1,6 +1,12 @@
 package com.google.translate.revival;
 
+import android.content.Context;
+import android.media.MediaPlayer;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.tts.TextToSpeech;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
@@ -9,8 +15,8 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import net.ple.sdk.AbstractTweak;
-import net.ple.sdk.Handler;
 import net.ple.sdk.Request;
 import net.ple.sdk.Response;
 import net.ple.sdk.TweakContext;
@@ -22,22 +28,64 @@ public class TranslateTweak extends AbstractTweak {
         "translate.google.com"
     };
 
+    private static final String[] DIRECT_BASES = {
+        "https://clients5.google.com/translate_a/single",
+        "https://translate.googleapis.com/translate_a/single"
+    };
+
     private String proxyUrl = "";
     private boolean fallbackLegacy = true;
+    private TextToSpeech localTts;
+    private boolean ttsReady = false;
+    private final android.os.Handler mainHandler = new android.os.Handler(Looper.getMainLooper());
 
     @Override
     public void onLoad(final TweakContext ctx) throws Exception {
         super.onLoad(ctx);
         loadSettings(ctx);
+        initLocalTts(ctx);
 
         for (String host : HOSTS) {
             registerTranslateHandler(ctx, host, "/translate_a/single");
             registerTranslateHandler(ctx, host, "/translate_a/t");
             registerLanguagesHandler(ctx, host, "/translate_a/l");
             registerHandwritingHandler(ctx, host, "/translate_a/hw");
-            registerNoopHandler(ctx, host, "/translate_tts");
+            registerTtsHandler(ctx, host, "/translate_tts");
             registerNoopHandler(ctx, host, "/gen204");
         }
+    }
+
+    private void initLocalTts(final TweakContext ctx) {
+        try {
+            Context androidCtx = resolveAndroidContext(ctx);
+            if (androidCtx == null) {
+                return;
+            }
+            localTts = new TextToSpeech(androidCtx, new TextToSpeech.OnInitListener() {
+                @Override
+                public void onInit(int status) {
+                    ttsReady = (status == TextToSpeech.SUCCESS);
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private Context resolveAndroidContext(final TweakContext ctx) {
+        if (ctx == null) {
+            return null;
+        }
+        String[] methods = {"getContext", "getApplicationContext", "context"};
+        for (String m : methods) {
+            try {
+                Object res = ctx.getClass().getMethod(m).invoke(ctx);
+                if (res instanceof Context) {
+                    return (Context) res;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
     }
 
     private void loadSettings(final TweakContext ctx) {
@@ -61,7 +109,7 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private void registerTranslateHandler(final TweakContext ctx, final String host, final String path) {
-        ctx.router().get(host, path, new Handler() {
+        ctx.router().get(host, path, new net.ple.sdk.Handler() {
             @Override
             public Response handle(Request request) {
                 String query = request.queryParam("q");
@@ -72,35 +120,106 @@ public class TranslateTweak extends AbstractTweak {
                     return jsonResponse(buildV2Response("", sourceLang, "", ""));
                 }
 
-                if (proxyUrl == null || proxyUrl.isEmpty()) {
-                    if (fallbackLegacy) {
-                        return jsonResponse(buildV2Response(query, sourceLang, "", ""));
-                    }
-                    return jsonResponse("{\"sentences\":[],\"src\":\"en\"}");
+                List<String> bases = new ArrayList<String>();
+                if (proxyUrl != null && !proxyUrl.isEmpty()) {
+                    bases.add(proxyUrl);
+                }
+                for (String direct : DIRECT_BASES) {
+                    bases.add(direct);
                 }
 
-                try {
-                    String separator = proxyUrl.contains("?") ? "&" : "?";
-                    String endpoint = proxyUrl + separator
-                            + "client=gtx"
-                            + "&sl=" + encode(sourceLang)
-                            + "&tl=" + encode(targetLang)
-                            + "&dt=t"
-                            + "&dt=rm"
-                            + "&q=" + encode(query);
+                for (String base : bases) {
+                    try {
+                        String separator = base.contains("?") ? "&" : "?";
+                        String endpoint = base + separator
+                                + "client=gtx"
+                                + "&sl=" + encode(sourceLang)
+                                + "&tl=" + encode(targetLang)
+                                + "&dt=t"
+                                + "&dt=rm"
+                                + "&q=" + encode(query);
 
-                    String body = fetchGet(endpoint);
-                    if (body == null || body.trim().isEmpty()) {
-                        return fallbackOrEmptyV2(query, sourceLang);
+                        String body = fetchGetText(endpoint);
+                        if (body != null && !body.trim().isEmpty()) {
+                            String adapted = adaptToV2Json(body, query, sourceLang);
+                            if (adapted != null && !adapted.isEmpty()) {
+                                return jsonResponse(adapted);
+                            }
+                        }
+                    } catch (Exception ignored) {
                     }
+                }
 
-                    String adapted = adaptToV2Json(body, query, sourceLang);
-                    return jsonResponse(adapted);
-                } catch (Exception e) {
-                    return fallbackOrEmptyV2(query, sourceLang);
+                return fallbackOrEmptyV2(query, sourceLang);
+            }
+        });
+    }
+
+    private void registerTtsHandler(final TweakContext ctx, final String host, final String path) {
+        ctx.router().get(host, path, new net.ple.sdk.Handler() {
+            @Override
+            public Response handle(Request request) {
+                String text = request.queryParam("q");
+                String lang = defaultIfEmpty(request.queryParam("tl"), "es");
+
+                // 1) Si hay proxyUrl, intentamos obtener MP3 real desde el proxy
+                if (proxyUrl != null && !proxyUrl.isEmpty()) {
+                    try {
+                        String baseTts = proxyUrl.replace("/translate_a/single", "/translate_tts");
+                        String sep = baseTts.contains("?") ? "&" : "?";
+                        String url = baseTts + sep
+                                + "ie=UTF-8"
+                                + "&tl=" + encode(lang)
+                                + "&q=" + encode(defaultIfEmpty(text, ""));
+                        byte[] audio = fetchBytes(url);
+                        if (audio != null && audio.length > 64) {
+                            return audioResponse(audio);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                // 2) Sin proxy (o si falla el audio remoto): disparamos TTS local en el S3 Mini
+                if (text != null && !text.trim().isEmpty()) {
+                    speakLocal(text.trim(), lang);
+                }
+                return Response.text("");
+            }
+        });
+    }
+
+    private void speakLocal(final String text, final String lang) {
+        if (localTts == null || !ttsReady) {
+            return;
+        }
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Locale locale = localeFromLang(lang);
+                    localTts.setLanguage(locale);
+                    localTts.speak(text, TextToSpeech.QUEUE_FLUSH, null);
+                } catch (Exception ignored) {
                 }
             }
         });
+    }
+
+    private Locale localeFromLang(final String lang) {
+        if (lang == null || lang.isEmpty()) {
+            return Locale.getDefault();
+        }
+        String lower = lang.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("es")) {
+            return new Locale("es", "ES");
+        }
+        if (lower.startsWith("en")) {
+            return Locale.US;
+        }
+        if (lower.startsWith("fr")) {
+            return Locale.FRANCE;
+        }
+        return new Locale(lower);
     }
 
     private Response fallbackOrEmptyV2(final String query, final String sourceLang) {
@@ -114,7 +233,6 @@ public class TranslateTweak extends AbstractTweak {
         String trimmed = raw.trim();
         String defaultSrc = "auto".equals(sourceLang) ? "en" : sourceLang;
 
-        // Si ya viene en formato v2.0 con "sentences", lo respetamos
         if (trimmed.startsWith("{") && trimmed.contains("\"sentences\"")) {
             if (!trimmed.contains("\"src\"")) {
                 int lastBrace = trimmed.lastIndexOf('}');
@@ -126,7 +244,6 @@ public class TranslateTweak extends AbstractTweak {
             return trimmed;
         }
 
-        // Extrae pares ["trans","orig",...] del formato single/gtx: [[["Hola","Hello",...]],...]
         List<String[]> chunks = extractSentenceChunks(trimmed);
         if (!chunks.isEmpty()) {
             String detectedSrc = extractDetectedLang(trimmed, defaultSrc);
@@ -145,8 +262,7 @@ public class TranslateTweak extends AbstractTweak {
             sb.append("],\"src\":\"").append(escapeJson(detectedSrc)).append("\"}");
             return sb.toString();
         }
-
-        return buildV2Response(orig, sourceLang, "", "");
+        return null;
     }
 
     private List<String[]> extractSentenceChunks(final String json) {
@@ -219,7 +335,6 @@ public class TranslateTweak extends AbstractTweak {
                 items.add("");
                 i += 4;
             } else {
-                // Elemento no string/null (ej. número): avanzar hasta , o ]
                 while (i < len && s.charAt(i) != ',' && s.charAt(i) != ']') {
                     i++;
                 }
@@ -229,7 +344,6 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private String extractDetectedLang(final String json, final String fallback) {
-        // Busca patrón ,"en", o ,null,"en", al final del array principal
         int lastComma = json.lastIndexOf(',');
         if (lastComma > 0) {
             String tail = json.substring(Math.max(0, json.length() - 40));
@@ -280,8 +394,7 @@ public class TranslateTweak extends AbstractTweak {
 
     private Response jsonResponse(final String body) {
         try {
-            Method textWithType = Response.class.getMethod(
-                    "text", String.class, String.class);
+            Method textWithType = Response.class.getMethod("text", String.class, String.class);
             Object resp = textWithType.invoke(null, body, "application/json; charset=UTF-8");
             if (resp instanceof Response) {
                 return (Response) resp;
@@ -291,8 +404,26 @@ public class TranslateTweak extends AbstractTweak {
         return Response.text(body);
     }
 
+    private Response audioResponse(final byte[] data) {
+        try {
+            for (Method m : Response.class.getMethods()) {
+                if (m.getName().equals("bytes") || m.getName().equals("binary")) {
+                    Class<?>[] params = m.getParameterTypes();
+                    if (params.length == 2 && params[0] == byte[].class && params[1] == String.class) {
+                        Object resp = m.invoke(null, data, "audio/mpeg");
+                        if (resp instanceof Response) {
+                            return (Response) resp;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return Response.text("");
+    }
+
     private void registerLanguagesHandler(final TweakContext ctx, final String host, final String path) {
-        ctx.router().get(host, path, new Handler() {
+        ctx.router().get(host, path, new net.ple.sdk.Handler() {
             @Override
             public Response handle(Request request) {
                 String payload = "1("
@@ -305,7 +436,7 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private void registerHandwritingHandler(final TweakContext ctx, final String host, final String path) {
-        final Handler hwHandler = new Handler() {
+        final net.ple.sdk.Handler hwHandler = new net.ple.sdk.Handler() {
             @Override
             public Response handle(Request request) {
                 return Response.text("[\"SUCCESS\",[]]");
@@ -317,7 +448,7 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private void registerNoopHandler(final TweakContext ctx, final String host, final String path) {
-        ctx.router().get(host, path, new Handler() {
+        ctx.router().get(host, path, new net.ple.sdk.Handler() {
             @Override
             public Response handle(Request request) {
                 return Response.text("");
@@ -326,35 +457,43 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private void registerPostIfSupported(
-            final Object router, final String host, final String path, final Handler handler) {
+            final Object router, final String host, final String path, final net.ple.sdk.Handler handler) {
         if (router == null) {
             return;
         }
         try {
             Method postMethod = router.getClass().getMethod(
-                    "post", String.class, String.class, Handler.class);
+                    "post", String.class, String.class, net.ple.sdk.Handler.class);
             postMethod.invoke(router, host, path, handler);
             return;
         } catch (Exception ignored) {
         }
         try {
             Method routeMethod = router.getClass().getMethod(
-                    "route", String.class, String.class, String.class, Handler.class);
+                    "route", String.class, String.class, String.class, net.ple.sdk.Handler.class);
             routeMethod.invoke(router, "POST", host, path, handler);
         } catch (Exception ignored) {
         }
     }
 
-    private String fetchGet(final String endpoint) throws Exception {
+    private String fetchGetText(final String endpoint) throws Exception {
+        byte[] raw = fetchBytes(endpoint);
+        if (raw == null || raw.length == 0) {
+            return null;
+        }
+        return new String(raw, "UTF-8");
+    }
+
+    private byte[] fetchBytes(final String endpoint) throws Exception {
         HttpURLConnection conn = null;
-        BufferedReader reader = null;
+        InputStream in = null;
         try {
             URL url = new URL(endpoint);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0");
-            conn.setRequestProperty("Accept", "application/json, text/plain, */*");
+            conn.setRequestProperty("Accept", "*/*");
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(6000);
 
@@ -363,22 +502,22 @@ public class TranslateTweak extends AbstractTweak {
                 return null;
             }
 
-            InputStream stream = conn.getInputStream();
-            if (stream == null) {
+            in = conn.getInputStream();
+            if (in == null) {
                 return null;
             }
 
-            reader = new BufferedReader(new InputStreamReader(stream, "UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
             }
-            return sb.toString();
+            return out.toByteArray();
         } finally {
-            if (reader != null) {
+            if (in != null) {
                 try {
-                    reader.close();
+                    in.close();
                 } catch (Exception ignored) {
                 }
             }
