@@ -14,14 +14,9 @@ import net.ple.sdk.Handler;
 import net.ple.sdk.Request;
 import net.ple.sdk.Response;
 import net.ple.sdk.TweakContext;
-import org.json.JSONArray;
-import org.json.JSONObject;
-import org.json.JSONTokener;
 
 public class TranslateTweak extends AbstractTweak {
 
-    private static final String DEFAULT_TRANSLATE_BASE =
-            "https://translate.googleapis.com/translate_a/single";
     private static final String[] HOSTS = {
         "translate.googleapis.com",
         "translate.google.com"
@@ -81,7 +76,7 @@ public class TranslateTweak extends AbstractTweak {
                     if (fallbackLegacy) {
                         return jsonResponse(buildV2Response(query, sourceLang, "", ""));
                     }
-                    return jsonResponse("{\"sentences\":[]}");
+                    return jsonResponse("{\"sentences\":[],\"src\":\"en\"}");
                 }
 
                 try {
@@ -112,87 +107,175 @@ public class TranslateTweak extends AbstractTweak {
         if (fallbackLegacy) {
             return jsonResponse(buildV2Response(query, sourceLang, "", ""));
         }
-        return jsonResponse("{\"sentences\":[]}");
+        return jsonResponse("{\"sentences\":[],\"src\":\"en\"}");
     }
 
     private String adaptToV2Json(final String raw, final String orig, final String sourceLang) {
         String trimmed = raw.trim();
-        try {
-            Object parsed = new JSONTokener(trimmed).nextValue();
+        String defaultSrc = "auto".equals(sourceLang) ? "en" : sourceLang;
 
-            // Si ya viene en formato v2.0 con "sentences", lo respetamos
-            if (parsed instanceof JSONObject) {
-                JSONObject obj = (JSONObject) parsed;
-                if (obj.has("sentences")) {
-                    if (!obj.has("src")) {
-                        obj.put("src", "auto".equals(sourceLang) ? "en" : sourceLang);
-                    }
-                    return obj.toString();
+        // Si ya viene en formato v2.0 con "sentences", lo respetamos
+        if (trimmed.startsWith("{") && trimmed.contains("\"sentences\"")) {
+            if (!trimmed.contains("\"src\"")) {
+                int lastBrace = trimmed.lastIndexOf('}');
+                if (lastBrace > 0) {
+                    return trimmed.substring(0, lastBrace)
+                            + ",\"src\":\"" + escapeJson(defaultSrc) + "\"}";
                 }
             }
-
-            // Formato single/gtx: [[["Hola","Hello",null,null,3]],null,"en",...]
-            if (parsed instanceof JSONArray) {
-                JSONArray root = (JSONArray) parsed;
-                List<JSONObject> sentences = new ArrayList<JSONObject>();
-                String detectedSrc = "auto".equals(sourceLang) ? "en" : sourceLang;
-
-                if (root.length() > 2 && root.optString(2, "").length() > 0) {
-                    detectedSrc = root.optString(2, detectedSrc);
-                }
-
-                JSONArray chunks = root.optJSONArray(0);
-                if (chunks != null) {
-                    for (int i = 0; i < chunks.length(); i++) {
-                        JSONArray item = chunks.optJSONArray(i);
-                        if (item == null || item.length() < 2) {
-                            continue;
-                        }
-                        String trans = item.optString(0, "");
-                        String srcText = item.optString(1, orig);
-                        String translit = item.length() > 2 ? item.optString(2, "") : "";
-                        String srcTranslit = item.length() > 3 ? item.optString(3, "") : "";
-
-                        JSONObject s = new JSONObject();
-                        s.put("trans", trans);
-                        s.put("orig", srcText);
-                        s.put("translit", translit);
-                        s.put("src_translit", srcTranslit);
-                        sentences.add(s);
-                    }
-                }
-
-                if (!sentences.isEmpty()) {
-                    JSONObject out = new JSONObject();
-                    out.put("sentences", new JSONArray(sentences));
-                    out.put("src", detectedSrc);
-                    return out.toString();
-                }
-            }
-        } catch (Exception ignored) {
+            return trimmed;
         }
+
+        // Extrae pares ["trans","orig",...] del formato single/gtx: [[["Hola","Hello",...]],...]
+        List<String[]> chunks = extractSentenceChunks(trimmed);
+        if (!chunks.isEmpty()) {
+            String detectedSrc = extractDetectedLang(trimmed, defaultSrc);
+            StringBuilder sb = new StringBuilder();
+            sb.append("{\"sentences\":[");
+            for (int i = 0; i < chunks.size(); i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                String[] item = chunks.get(i);
+                sb.append("{\"trans\":\"").append(escapeJson(item[0])).append('"')
+                  .append(",\"orig\":\"").append(escapeJson(item[1])).append('"')
+                  .append(",\"translit\":\"").append(escapeJson(item[2])).append('"')
+                  .append(",\"src_translit\":\"").append(escapeJson(item[3])).append("\"}");
+            }
+            sb.append("],\"src\":\"").append(escapeJson(detectedSrc)).append("\"}");
+            return sb.toString();
+        }
+
         return buildV2Response(orig, sourceLang, "", "");
+    }
+
+    private List<String[]> extractSentenceChunks(final String json) {
+        List<String[]> result = new ArrayList<String[]>();
+        int idx = 0;
+        int len = json.length();
+        while (idx < len - 1) {
+            if (json.charAt(idx) == '[' && json.charAt(idx + 1) == '"') {
+                int start = idx;
+                int[] endHolder = new int[1];
+                List<String> fields = readJsonStringArray(json, start, endHolder);
+                if (fields != null && fields.size() >= 2) {
+                    String trans = fields.get(0);
+                    String orig = fields.get(1);
+                    String translit = fields.size() > 2 ? fields.get(2) : "";
+                    String srcTranslit = fields.size() > 3 ? fields.get(3) : "";
+                    result.add(new String[] { trans, orig, translit, srcTranslit });
+                    idx = endHolder[0];
+                    continue;
+                }
+            }
+            idx++;
+        }
+        return result;
+    }
+
+    private List<String> readJsonStringArray(final String s, final int start, final int[] endOut) {
+        List<String> items = new ArrayList<String>();
+        int i = start + 1;
+        int len = s.length();
+        while (i < len) {
+            char c = s.charAt(i);
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',') {
+                i++;
+                continue;
+            }
+            if (c == ']') {
+                endOut[0] = i + 1;
+                return items;
+            }
+            if (c == '"') {
+                StringBuilder val = new StringBuilder();
+                i++;
+                boolean escaped = false;
+                while (i < len) {
+                    char ch = s.charAt(i);
+                    if (escaped) {
+                        switch (ch) {
+                            case '"': val.append('"'); break;
+                            case '\\': val.append('\\'); break;
+                            case '/': val.append('/'); break;
+                            case 'n': val.append('\n'); break;
+                            case 'r': val.append('\r'); break;
+                            case 't': val.append('\t'); break;
+                            default: val.append(ch); break;
+                        }
+                        escaped = false;
+                    } else if (ch == '\\') {
+                        escaped = true;
+                    } else if (ch == '"') {
+                        i++;
+                        break;
+                    } else {
+                        val.append(ch);
+                    }
+                    i++;
+                }
+                items.add(val.toString());
+            } else if (s.startsWith("null", i)) {
+                items.add("");
+                i += 4;
+            } else {
+                // Elemento no string/null (ej. número): avanzar hasta , o ]
+                while (i < len && s.charAt(i) != ',' && s.charAt(i) != ']') {
+                    i++;
+                }
+            }
+        }
+        return null;
+    }
+
+    private String extractDetectedLang(final String json, final String fallback) {
+        // Busca patrón ,"en", o ,null,"en", al final del array principal
+        int lastComma = json.lastIndexOf(',');
+        if (lastComma > 0) {
+            String tail = json.substring(Math.max(0, json.length() - 40));
+            int quote1 = tail.indexOf('"');
+            if (quote1 >= 0) {
+                int quote2 = tail.indexOf('"', quote1 + 1);
+                if (quote2 > quote1) {
+                    String candidate = tail.substring(quote1 + 1, quote2);
+                    if (candidate.length() >= 2 && candidate.length() <= 8) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        return fallback;
     }
 
     private String buildV2Response(
             final String orig, final String sourceLang, final String translit, final String srcTranslit) {
-        try {
-            JSONObject s = new JSONObject();
-            s.put("trans", orig);
-            s.put("orig", orig);
-            s.put("translit", translit);
-            s.put("src_translit", srcTranslit);
+        String src = "auto".equals(sourceLang) ? "en" : sourceLang;
+        String escOrig = escapeJson(orig);
+        return "{\"sentences\":[{"
+                + "\"trans\":\"" + escOrig + "\","
+                + "\"orig\":\"" + escOrig + "\","
+                + "\"translit\":\"" + escapeJson(translit) + "\","
+                + "\"src_translit\":\"" + escapeJson(srcTranslit) + "\""
+                + "}],\"src\":\"" + escapeJson(src) + "\"}";
+    }
 
-            JSONArray arr = new JSONArray();
-            arr.put(s);
-
-            JSONObject out = new JSONObject();
-            out.put("sentences", arr);
-            out.put("src", "auto".equals(sourceLang) ? "en" : sourceLang);
-            return out.toString();
-        } catch (Exception e) {
-            return "{\"sentences\":[],\"src\":\"en\"}";
+    private String escapeJson(final String s) {
+        if (s == null) {
+            return "";
         }
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default: sb.append(c); break;
+            }
+        }
+        return sb.toString();
     }
 
     private Response jsonResponse(final String body) {
@@ -212,7 +295,6 @@ public class TranslateTweak extends AbstractTweak {
         ctx.router().get(host, path, new Handler() {
             @Override
             public Response handle(Request request) {
-                // Formato JSONP 1(...) esperado por libraries/d/f.smali
                 String payload = "1("
                         + "{\"sl\":{\"auto\":\"Auto\",\"en\":\"English\",\"es\":\"Spanish\"},"
                         + "\"tl\":{\"en\":\"English\",\"es\":\"Spanish\",\"fr\":\"French\"}"
