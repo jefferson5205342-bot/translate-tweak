@@ -94,7 +94,6 @@ public class TranslateTweak extends AbstractTweak {
                                 + "&sl=" + encode(sourceLang)
                                 + "&tl=" + encode(targetLang)
                                 + "&dt=t"
-                                + "&dt=rm"
                                 + "&q=" + encode(query);
 
                         String body = fetchGetText(endpoint);
@@ -152,35 +151,98 @@ public class TranslateTweak extends AbstractTweak {
         String defaultSrc = "auto".equals(sourceLang) ? "en" : sourceLang;
 
         if (trimmed.startsWith("{") && trimmed.contains("\"sentences\"")) {
-            if (!trimmed.contains("\"src\"")) {
-                int lastBrace = trimmed.lastIndexOf('}');
-                if (lastBrace > 0) {
-                    return trimmed.substring(0, lastBrace)
-                            + ",\"src\":\"" + escapeJson(defaultSrc) + "\"}";
-                }
-            }
-            return trimmed;
+            return sanitizeV2Sentences(trimmed, defaultSrc);
         }
 
-        List<String[]> chunks = extractSentenceChunks(trimmed);
+        String firstArray = extractFirstRootArray(trimmed);
+        List<String[]> chunks = extractSentenceChunks(firstArray != null ? firstArray : trimmed);
         if (!chunks.isEmpty()) {
             String detectedSrc = extractDetectedLang(trimmed, defaultSrc);
             StringBuilder sb = new StringBuilder();
             sb.append("{\"sentences\":[");
+            boolean wroteAny = false;
             for (int i = 0; i < chunks.size(); i++) {
-                if (i > 0) {
+                String[] item = chunks.get(i);
+                String trans = cleanTranslatedText(item[0]);
+                String srcText = cleanTranslatedText(item[1]);
+                if (trans.isEmpty() || looksLikeTraceHash(trans)) {
+                    continue;
+                }
+                if (wroteAny) {
                     sb.append(',');
                 }
-                String[] item = chunks.get(i);
-                sb.append("{\"trans\":\"").append(escapeJson(item[0])).append('"')
-                  .append(",\"orig\":\"").append(escapeJson(item[1])).append('"')
-                  .append(",\"translit\":\"").append(escapeJson(item[2])).append('"')
-                  .append(",\"src_translit\":\"").append(escapeJson(item[3])).append("\"}");
+                sb.append("{\"trans\":\"").append(escapeJson(trans)).append('"')
+                  .append(",\"orig\":\"").append(escapeJson(srcText)).append('"')
+                  .append(",\"translit\":\"\"")
+                  .append(",\"src_translit\":\"\"}");
+                wroteAny = true;
             }
-            sb.append("],\"src\":\"").append(escapeJson(detectedSrc)).append("\"}");
-            return sb.toString();
+            if (wroteAny) {
+                sb.append("],\"src\":\"").append(escapeJson(detectedSrc)).append("\"}");
+                return sb.toString();
+            }
         }
         return null;
+    }
+
+    private String extractFirstRootArray(final String json) {
+        if (!json.startsWith("[")) {
+            return null;
+        }
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (c == '\\') {
+                escaped = true;
+                continue;
+            }
+            if (c == '"') {
+                inString = !inString;
+                continue;
+            }
+            if (inString) {
+                continue;
+            }
+            if (c == '[') {
+                depth++;
+            } else if (c == ']') {
+                depth--;
+                if (depth == 1) {
+                    return json.substring(0, i + 1);
+                }
+            }
+        }
+        return null;
+    }
+
+    private String cleanTranslatedText(final String text) {
+        if (text == null) {
+            return "";
+        }
+        String cleaned = text.replaceAll("\\?[0-9a-fA-F]{12,}$", "").trim();
+        return cleaned;
+    }
+
+    private boolean looksLikeTraceHash(final String text) {
+        return text.matches("^[0-9a-fA-F]{16,}$");
+    }
+
+    private String sanitizeV2Sentences(final String json, final String defaultSrc) {
+        String cleaned = json.replaceAll("\\?[0-9a-fA-F]{12,}", "");
+        if (!cleaned.contains("\"src\"")) {
+            int lastBrace = cleaned.lastIndexOf('}');
+            if (lastBrace > 0) {
+                cleaned = cleaned.substring(0, lastBrace)
+                        + ",\"src\":\"" + escapeJson(defaultSrc) + "\"}";
+            }
+        }
+        return cleaned;
     }
 
     private List<String[]> extractSentenceChunks(final String json) {
