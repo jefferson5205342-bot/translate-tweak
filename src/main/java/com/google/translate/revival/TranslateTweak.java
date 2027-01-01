@@ -3,6 +3,7 @@ package com.google.translate.revival;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -34,12 +35,11 @@ public class TranslateTweak extends AbstractTweak {
             registerTranslateHandler(ctx, host, "/translate_a/t");
             registerLanguagesHandler(ctx, host, "/translate_a/l");
             registerHandwritingHandler(ctx, host, "/translate_a/hw");
+            registerTtsHandler(ctx, host, "/translate_tts");
         }
     }
 
     private void loadSettings(final TweakContext ctx) {
-        // Si tu versión de net.ple.sdk expone settings/config en TweakContext,
-        // conecta aquí proxyUrl y fallbackLegacy; si no, conserva los defaults.
         if (ctx == null) {
             return;
         }
@@ -99,19 +99,50 @@ public class TranslateTweak extends AbstractTweak {
         ctx.router().get(host, path, new Handler() {
             @Override
             public Response handle(Request request) {
-                // Respuesta JSON neutral para evitar que clientes 2.x/3.x rompan por texto plano
                 return Response.text("{\"sl\":{},\"tl\":{}}");
             }
         });
     }
 
     private void registerHandwritingHandler(final TweakContext ctx, final String host, final String path) {
-        ctx.router().get(host, path, new Handler() {
+        final Handler hwHandler = new Handler() {
             @Override
             public Response handle(Request request) {
                 return Response.text("[\"SUCCESS\",[]]");
             }
+        };
+
+        ctx.router().get(host, path, hwHandler);
+        registerPostIfSupported(ctx.router(), host, path, hwHandler);
+    }
+
+    private void registerTtsHandler(final TweakContext ctx, final String host, final String path) {
+        ctx.router().get(host, path, new Handler() {
+            @Override
+            public Response handle(Request request) {
+                return Response.text("");
+            }
         });
+    }
+
+    private void registerPostIfSupported(
+            final Object router, final String host, final String path, final Handler handler) {
+        if (router == null) {
+            return;
+        }
+        try {
+            Method postMethod = router.getClass().getMethod(
+                    "post", String.class, String.class, Handler.class);
+            postMethod.invoke(router, host, path, handler);
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            Method routeMethod = router.getClass().getMethod(
+                    "route", String.class, String.class, String.class, Handler.class);
+            routeMethod.invoke(router, "POST", host, path, handler);
+        } catch (Exception ignored) {
+        }
     }
 
     private String fetchGet(final String endpoint) throws Exception {
