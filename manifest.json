@@ -3,18 +3,59 @@
   "sdkVersion": 1,
   "id": "com.google.translate.revival",
   "name": "Google Translate Revival",
-  "description": "Este es un proyecto que busca revivir las versiones 2x o 3x de Google Traductor, en el momento esta en fase beta (puede ser inestable) con las actualizaciones puede ser estable.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": {
     "name": "Thomas"
   },
+  "description": "Este es un proyecto que busca revivir las versiones 2x o 3x de Google Traductor, en el momento esta en fase beta (puede ser inestable) con las actualizaciones puede ser estable.",
+  "android": {
+    "minSdk": 9,
+    "maxSdk": 22
+  },
+  "targets": [
+    {
+      "package": "com.google.android.apps.translate"
+    }
+  ],
   "entryPoint": "com.google.translate.revival.TranslateTweak",
+  "requires": [
+    "ca_trust"
+  ],
   "intercept": [
     {
-      "host": "translate.google.com"
+      "host": "translate.google.com",
+      "paths": [
+        "/translate_a/single",
+        "/translate_a/t",
+        "/translate_a/l",
+        "/translate_a/hw"
+      ]
     },
     {
-      "host": "translate.googleapis.com"
+      "host": "translate.googleapis.com",
+      "paths": [
+        "/translate_a/single",
+        "/translate_a/t",
+        "/translate_a/l",
+        "/translate_a/hw"
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "proxyUrl",
+      "type": "string",
+      "label": "URL del proxy local",
+      "default": "",
+      "maxLength": 200,
+      "description": "Opcional. Déjalo vacío para usar el enrutamiento por defecto del tweak."
+    },
+    {
+      "key": "fallbackLegacy",
+      "type": "bool",
+      "label": "Modo compatibilidad v2/v3",
+      "default": true,
+      "description": "Devuelve respuestas seguras si falla la conexión o el endpoint."
     }
   ]
 }
