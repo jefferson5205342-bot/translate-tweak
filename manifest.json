@@ -23,22 +23,10 @@
   ],
   "intercept": [
     {
-      "host": "translate.google.com",
-      "paths": [
-        "/translate_a/single",
-        "/translate_a/t",
-        "/translate_a/l",
-        "/translate_a/hw"
-      ]
+      "host": "translate.google.com"
     },
     {
-      "host": "translate.googleapis.com",
-      "paths": [
-        "/translate_a/single",
-        "/translate_a/t",
-        "/translate_a/l",
-        "/translate_a/hw"
-      ]
+      "host": "translate.googleapis.com"
     }
   ],
   "settings": [
