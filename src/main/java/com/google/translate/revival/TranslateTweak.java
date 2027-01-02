@@ -1,6 +1,5 @@
 package com.google.translate.revival;
 
-import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
@@ -129,7 +128,7 @@ public class TranslateTweak extends AbstractTweak {
                     lang = defaultIfEmpty(request.queryParam("lang"), "en");
                 }
                 if (text.isEmpty()) {
-                    Log.w(TAG, "Empty TTS text");
+                    log("w", "Empty TTS text");
                     return Response.text("");
                 }
 
@@ -147,13 +146,13 @@ public class TranslateTweak extends AbstractTweak {
                         byte[] candidate = fetchBytes(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, "audio/mpeg,*/*");
                         if (candidate != null && candidate.length > 128 && !looksLikeHtmlOrJson(candidate)) {
                             audio = candidate;
-                            Log.d(TAG, "OK client=" + client + " bytes=" + candidate.length);
+                            log("d", "OK client=" + client + " bytes=" + candidate.length);
                             break;
                         }
                         int len = (candidate == null) ? -1 : candidate.length;
-                        Log.w(TAG, "REJECT client=" + client + " len=" + len);
+                        log("w", "REJECT client=" + client + " len=" + len);
                     } catch (Exception e) {
-                        Log.e(TAG, "ERR client=" + client + ": " + e.getMessage());
+                        log("e", "ERR client=" + client + ": " + e.getMessage());
                     }
                 }
 
@@ -163,14 +162,23 @@ public class TranslateTweak extends AbstractTweak {
 
                 Response resp = audioResponse(audio);
                 if (resp != null) {
-                    Log.d(TAG, "audioResponse OK");
+                    log("d", "audioResponse OK");
                     return resp;
                 }
 
-                Log.e(TAG, "audioResponse returned NULL");
+                log("e", "audioResponse returned NULL");
                 return Response.text("");
             }
         });
+    }
+
+    private void log(final String level, final String msg) {
+        try {
+            Class<?> logClass = Class.forName("android.util.Log");
+            Method m = logClass.getMethod(level, String.class, String.class);
+            m.invoke(null, TAG, msg);
+        } catch (Throwable ignored) {
+        }
     }
 
     private boolean looksLikeHtmlOrJson(final byte[] data) {
