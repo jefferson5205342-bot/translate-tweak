@@ -1,5 +1,6 @@
 package com.google.translate.revival;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
@@ -18,8 +19,8 @@ public class TranslateTweak extends AbstractTweak {
 
     private static final String TAG = "PLE_TTS";
 
-    private static final int CONNECT_TIMEOUT_MS = 2500;
-    private static final int READ_TIMEOUT_MS = 3000;
+    private static final int CONNECT_TIMEOUT_MS = 6000;
+    private static final int READ_TIMEOUT_MS = 8000;
 
     private static final String[] HOSTS = {
         "translate.googleapis.com",
@@ -126,14 +127,14 @@ public class TranslateTweak extends AbstractTweak {
                 }
                 String lang = defaultIfEmpty(request.queryParam("tl"), "");
                 if (lang.isEmpty()) {
-                    lang = defaultIfEmpty(request.queryParam("lang"), "en");
+                    lang = defaultIfEmpty(request.queryParam("lang"), "es");
                 }
                 if (text.isEmpty()) {
                     log("w", "Empty TTS text");
-                    return Response.text("");
+                    return errorOrEmptyResponse(400, "Empty TTS text");
                 }
 
-                String[] probeClients = { "tw-ob", "at", "gtx" };
+                String[] probeClients = { "tw-ob", "gtx", "at" };
                 byte[] audio = null;
 
                 List<String> ttsBases = new ArrayList<String>();
@@ -147,6 +148,7 @@ public class TranslateTweak extends AbstractTweak {
                     ttsBases.add(normalized);
                 }
                 ttsBases.add("https://translate.google.com/translate_tts");
+                ttsBases.add("https://translate.googleapis.com/translate_tts");
 
                 outer:
                 for (String base : ttsBases) {
@@ -159,7 +161,7 @@ public class TranslateTweak extends AbstractTweak {
                                     + "&tl=" + encode(lang)
                                     + "&q=" + encode(text);
 
-                            byte[] candidate = fetchBytes(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, "audio/mpeg,*/*");
+                            byte[] candidate = fetchTtsBytes(url, lang);
                             if (candidate != null && candidate.length > 128 && !looksLikeHtmlOrJson(candidate)) {
                                 audio = candidate;
                                 log("d", "OK base=" + base + " client=" + client + " bytes=" + candidate.length);
@@ -174,7 +176,7 @@ public class TranslateTweak extends AbstractTweak {
                 }
 
                 if (audio == null) {
-                    return Response.text("");
+                    return errorOrEmptyResponse(502, "TTS fetch failed");
                 }
 
                 Response resp = audioResponse(audio);
@@ -184,9 +186,37 @@ public class TranslateTweak extends AbstractTweak {
                 }
 
                 log("e", "audioResponse returned NULL");
-                return Response.text("");
+                return errorOrEmptyResponse(500, "No audioResponse");
             }
         });
+    }
+
+    private Response errorOrEmptyResponse(final int status, final String message) {
+        String[] factoryNames = { "error", "status", "fromStatus" };
+        try {
+            for (String name : factoryNames) {
+                for (Method m : Response.class.getMethods()) {
+                    if (!m.getName().equals(name)) {
+                        continue;
+                    }
+                    Class<?>[] params = m.getParameterTypes();
+                    if (params.length == 2 && params[0] == int.class && params[1] == String.class) {
+                        Object resp = m.invoke(null, status, message);
+                        if (resp instanceof Response) {
+                            return (Response) resp;
+                        }
+                    }
+                    if (params.length == 1 && params[0] == int.class) {
+                        Object resp = m.invoke(null, status);
+                        if (resp instanceof Response) {
+                            return (Response) resp;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return Response.text("");
     }
 
     private void log(final String level, final String msg) {
@@ -452,7 +482,9 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private Response audioResponse(final byte[] data) {
-        String[] candidateNames = { "bytes", "binary", "audio", "mp3", "raw", "fromBytes", "body", "content", "data" };
+        String[] candidateNames = {
+            "bytes", "binary", "audio", "mp3", "raw", "fromBytes", "body", "content", "data", "stream"
+        };
         try {
             for (String name : candidateNames) {
                 for (Method m : Response.class.getMethods()) {
@@ -474,6 +506,12 @@ public class TranslateTweak extends AbstractTweak {
                     }
                     if (params.length == 1 && params[0] == byte[].class) {
                         Object resp = m.invoke(null, (Object) data);
+                        if (resp instanceof Response) {
+                            return (Response) resp;
+                        }
+                    }
+                    if (params.length == 2 && InputStream.class.isAssignableFrom(params[0]) && params[1] == String.class) {
+                        Object resp = m.invoke(null, new ByteArrayInputStream(data), "audio/mpeg");
                         if (resp instanceof Response) {
                             return (Response) resp;
                         }
@@ -548,18 +586,14 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private String fetchGetText(final String endpoint) throws Exception {
-        byte[] raw = fetchBytes(endpoint, 6000, 6000, "*/*");
+        byte[] raw = fetchTtsBytes(endpoint, "en");
         if (raw == null || raw.length == 0) {
             return null;
         }
         return new String(raw, "UTF-8");
     }
 
-    private byte[] fetchBytes(
-            final String endpoint,
-            final int connectTimeoutMs,
-            final int readTimeoutMs,
-            final String accept) throws Exception {
+    private byte[] fetchTtsBytes(final String endpoint, final String lang) throws Exception {
         HttpURLConnection conn = null;
         InputStream in = null;
         try {
@@ -567,10 +601,12 @@ public class TranslateTweak extends AbstractTweak {
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "AndroidTranslate/4.1.2");
-            conn.setRequestProperty("Accept", accept);
-            conn.setConnectTimeout(connectTimeoutMs);
-            conn.setReadTimeout(readTimeoutMs);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 4.1.2)");
+            conn.setRequestProperty("Referer", "https://translate.google.com/");
+            conn.setRequestProperty("Accept-Language", lang + ",en;q=0.8");
+            conn.setRequestProperty("Accept", "audio/mpeg,*/*");
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
 
             int status = conn.getResponseCode();
             if (status < 200 || status >= 300) {
