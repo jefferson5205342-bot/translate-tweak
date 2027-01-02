@@ -33,6 +33,7 @@ public class TranslateTweak extends AbstractTweak {
 
     private String proxyUrl = "";
     private boolean fallbackLegacy = true;
+    private boolean loggedResponseMethods = false;
 
     @Override
     public void onLoad(final TweakContext ctx) throws Exception {
@@ -135,24 +136,40 @@ public class TranslateTweak extends AbstractTweak {
                 String[] probeClients = { "tw-ob", "at", "gtx" };
                 byte[] audio = null;
 
-                for (String client : probeClients) {
-                    try {
-                        String url = "https://translate.google.com/translate_tts"
-                                + "?ie=UTF-8"
-                                + "&client=" + encode(client)
-                                + "&tl=" + encode(lang)
-                                + "&q=" + encode(text);
+                List<String> ttsBases = new ArrayList<String>();
+                if (proxyUrl != null && !proxyUrl.isEmpty()) {
+                    String normalized = proxyUrl.replaceAll("/+$", "");
+                    if (normalized.contains("/translate_a/single")) {
+                        normalized = normalized.replace("/translate_a/single", "/translate_tts");
+                    } else if (!normalized.endsWith("/translate_tts")) {
+                        normalized = normalized + "/translate_tts";
+                    }
+                    ttsBases.add(normalized);
+                }
+                ttsBases.add("https://translate.google.com/translate_tts");
 
-                        byte[] candidate = fetchBytes(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, "audio/mpeg,*/*");
-                        if (candidate != null && candidate.length > 128 && !looksLikeHtmlOrJson(candidate)) {
-                            audio = candidate;
-                            log("d", "OK client=" + client + " bytes=" + candidate.length);
-                            break;
+                outer:
+                for (String base : ttsBases) {
+                    for (String client : probeClients) {
+                        try {
+                            String sep = base.contains("?") ? "&" : "?";
+                            String url = base + sep
+                                    + "ie=UTF-8"
+                                    + "&client=" + encode(client)
+                                    + "&tl=" + encode(lang)
+                                    + "&q=" + encode(text);
+
+                            byte[] candidate = fetchBytes(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, "audio/mpeg,*/*");
+                            if (candidate != null && candidate.length > 128 && !looksLikeHtmlOrJson(candidate)) {
+                                audio = candidate;
+                                log("d", "OK base=" + base + " client=" + client + " bytes=" + candidate.length);
+                                break outer;
+                            }
+                            int len = (candidate == null) ? -1 : candidate.length;
+                            log("w", "REJECT base=" + base + " client=" + client + " len=" + len);
+                        } catch (Exception e) {
+                            log("e", "ERR base=" + base + " client=" + client + ": " + e.getMessage());
                         }
-                        int len = (candidate == null) ? -1 : candidate.length;
-                        log("w", "REJECT client=" + client + " len=" + len);
-                    } catch (Exception e) {
-                        log("e", "ERR client=" + client + ": " + e.getMessage());
                     }
                 }
 
@@ -465,6 +482,14 @@ public class TranslateTweak extends AbstractTweak {
             }
         } catch (Exception ignored) {
         }
+        if (!loggedResponseMethods) {
+            loggedResponseMethods = true;
+            StringBuilder sb = new StringBuilder();
+            for (Method m : Response.class.getMethods()) {
+                sb.append(m.getName()).append('(').append(m.getParameterTypes().length).append("),");
+            }
+            log("e", "No audioResponse match. Response methods: " + sb);
+        }
         return null;
     }
 
@@ -549,6 +574,7 @@ public class TranslateTweak extends AbstractTweak {
 
             int status = conn.getResponseCode();
             if (status < 200 || status >= 300) {
+                log("w", "HTTP " + status + " for " + endpoint);
                 return null;
             }
 
