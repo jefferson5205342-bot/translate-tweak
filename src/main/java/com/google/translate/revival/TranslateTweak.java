@@ -1,9 +1,7 @@
 package com.google.translate.revival;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -26,6 +24,11 @@ public class TranslateTweak extends AbstractTweak {
     private static final String[] DIRECT_BASES = {
         "https://clients5.google.com/translate_a/single",
         "https://translate.googleapis.com/translate_a/single"
+    };
+
+    private static final String[] TTS_BASES = {
+        "https://translate.googleapis.com/translate_tts",
+        "https://translate.google.com/translate_tts"
     };
 
     private String proxyUrl = "";
@@ -116,27 +119,56 @@ public class TranslateTweak extends AbstractTweak {
         ctx.router().get(host, path, new Handler() {
             @Override
             public Response handle(Request request) {
-                String text = request.queryParam("q");
-                String lang = defaultIfEmpty(request.queryParam("tl"), "es");
+                String text = defaultIfEmpty(request.queryParam("q"), "");
+                if (text.isEmpty()) {
+                    text = defaultIfEmpty(request.queryParam("text"), "");
+                }
+                String lang = defaultIfEmpty(request.queryParam("tl"), "");
+                if (lang.isEmpty()) {
+                    lang = defaultIfEmpty(request.queryParam("lang"), "es");
+                }
+                if (text.isEmpty()) {
+                    return Response.text("");
+                }
 
+                List<String> bases = new ArrayList<String>();
                 if (proxyUrl != null && !proxyUrl.isEmpty()) {
-                    try {
-                        String baseTts = proxyUrl.replace("/translate_a/single", "/translate_tts");
-                        String sep = baseTts.contains("?") ? "&" : "?";
-                        String url = baseTts + sep
-                                + "ie=UTF-8"
-                                + "&tl=" + encode(lang)
-                                + "&q=" + encode(defaultIfEmpty(text, ""));
-                        byte[] audio = fetchBytes(url);
-                        if (audio != null && audio.length > 64) {
-                            return audioResponse(audio);
+                    bases.add(proxyUrl.replace("/translate_a/single", "/translate_tts"));
+                }
+                for (String base : TTS_BASES) {
+                    bases.add(base);
+                }
+
+                String[] clients = { "tw-ob", "gtx" };
+                for (String base : bases) {
+                    for (String client : clients) {
+                        try {
+                            String sep = base.contains("?") ? "&" : "?";
+                            String url = base + sep
+                                    + "ie=UTF-8"
+                                    + "&client=" + client
+                                    + "&tl=" + encode(lang)
+                                    + "&q=" + encode(text);
+                            byte[] audio = fetchBytes(url);
+                            if (audio != null && audio.length > 128 && !looksLikeHtmlOrJson(audio)) {
+                                Response resp = audioResponse(audio);
+                                if (resp != null) {
+                                    return resp;
+                                }
+                            }
+                        } catch (Exception ignored) {
                         }
-                    } catch (Exception ignored) {
                     }
                 }
                 return Response.text("");
             }
         });
+    }
+
+    private boolean looksLikeHtmlOrJson(final byte[] data) {
+        int limit = Math.min(data.length, 32);
+        String head = new String(data, 0, limit).trim();
+        return head.startsWith("<") || head.startsWith("{") || head.startsWith("[");
     }
 
     private Response fallbackOrEmptyV2(final String query, final String sourceLang) {
@@ -225,8 +257,7 @@ public class TranslateTweak extends AbstractTweak {
         if (text == null) {
             return "";
         }
-        String cleaned = text.replaceAll("\\?[0-9a-fA-F]{12,}$", "").trim();
-        return cleaned;
+        return text.replaceAll("\\?[0-9a-fA-F]{12,}$", "").trim();
     }
 
     private boolean looksLikeTraceHash(final String text) {
@@ -385,12 +416,22 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private Response audioResponse(final byte[] data) {
+        String[] candidateNames = { "bytes", "binary", "audio", "mp3", "raw" };
         try {
-            for (Method m : Response.class.getMethods()) {
-                if (m.getName().equals("bytes") || m.getName().equals("binary")) {
+            for (String name : candidateNames) {
+                for (Method m : Response.class.getMethods()) {
+                    if (!m.getName().equals(name)) {
+                        continue;
+                    }
                     Class<?>[] params = m.getParameterTypes();
                     if (params.length == 2 && params[0] == byte[].class && params[1] == String.class) {
                         Object resp = m.invoke(null, data, "audio/mpeg");
+                        if (resp instanceof Response) {
+                            return (Response) resp;
+                        }
+                    }
+                    if (params.length == 1 && params[0] == byte[].class) {
+                        Object resp = m.invoke(null, (Object) data);
                         if (resp instanceof Response) {
                             return (Response) resp;
                         }
@@ -399,7 +440,7 @@ public class TranslateTweak extends AbstractTweak {
             }
         } catch (Exception ignored) {
         }
-        return Response.text("");
+        return null;
     }
 
     private void registerLanguagesHandler(final TweakContext ctx, final String host, final String path) {
