@@ -3,7 +3,7 @@
   "sdkVersion": 1,
   "id": "com.google.translate.revival",
   "name": "Google Translate Revival",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "author": {
     "name": "Thomas"
   },
@@ -27,6 +27,12 @@
     },
     {
       "host": "translate.googleapis.com"
+    },
+    {
+      "host": "www.google.com",
+      "paths": [
+        "/m/voice-search/"
+      ]
     }
   ],
   "settings": [
