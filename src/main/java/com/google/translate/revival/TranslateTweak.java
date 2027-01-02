@@ -1,6 +1,5 @@
 package com.google.translate.revival;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
@@ -34,7 +33,6 @@ public class TranslateTweak extends AbstractTweak {
 
     private String proxyUrl = "";
     private boolean fallbackLegacy = true;
-    private boolean loggedResponseMethods = false;
 
     @Override
     public void onLoad(final TweakContext ctx) throws Exception {
@@ -192,31 +190,11 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private Response errorOrEmptyResponse(final int status, final String message) {
-        String[] factoryNames = { "error", "status", "fromStatus" };
-        try {
-            for (String name : factoryNames) {
-                for (Method m : Response.class.getMethods()) {
-                    if (!m.getName().equals(name)) {
-                        continue;
-                    }
-                    Class<?>[] params = m.getParameterTypes();
-                    if (params.length == 2 && params[0] == int.class && params[1] == String.class) {
-                        Object resp = m.invoke(null, status, message);
-                        if (resp instanceof Response) {
-                            return (Response) resp;
-                        }
-                    }
-                    if (params.length == 1 && params[0] == int.class) {
-                        Object resp = m.invoke(null, status);
-                        if (resp instanceof Response) {
-                            return (Response) resp;
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
+        Response resp = Response.status(status);
+        if (resp != null) {
+            return resp;
         }
-        return Response.text("");
+        return Response.text(message != null ? message : "");
     }
 
     private void log(final String level, final String msg) {
@@ -470,65 +448,16 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private Response jsonResponse(final String body) {
-        try {
-            Method textWithType = Response.class.getMethod("text", String.class, String.class);
-            Object resp = textWithType.invoke(null, body, "application/json; charset=UTF-8");
-            if (resp instanceof Response) {
-                return (Response) resp;
-            }
-        } catch (Exception ignored) {
-        }
-        return Response.text(body);
+        return Response.json(200, body);
     }
 
     private Response audioResponse(final byte[] data) {
-        String[] candidateNames = {
-            "bytes", "binary", "audio", "mp3", "raw", "fromBytes", "body", "content", "data", "stream"
-        };
-        try {
-            for (String name : candidateNames) {
-                for (Method m : Response.class.getMethods()) {
-                    if (!m.getName().equals(name)) {
-                        continue;
-                    }
-                    Class<?>[] params = m.getParameterTypes();
-                    if (params.length == 2 && params[0] == byte[].class && params[1] == String.class) {
-                        Object resp = m.invoke(null, data, "audio/mpeg");
-                        if (resp instanceof Response) {
-                            return (Response) resp;
-                        }
-                    }
-                    if (params.length == 2 && params[0] == String.class && params[1] == byte[].class) {
-                        Object resp = m.invoke(null, "audio/mpeg", data);
-                        if (resp instanceof Response) {
-                            return (Response) resp;
-                        }
-                    }
-                    if (params.length == 1 && params[0] == byte[].class) {
-                        Object resp = m.invoke(null, (Object) data);
-                        if (resp instanceof Response) {
-                            return (Response) resp;
-                        }
-                    }
-                    if (params.length == 2 && InputStream.class.isAssignableFrom(params[0]) && params[1] == String.class) {
-                        Object resp = m.invoke(null, new ByteArrayInputStream(data), "audio/mpeg");
-                        if (resp instanceof Response) {
-                            return (Response) resp;
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
+        if (data == null || data.length == 0) {
+            log("e", "audioResponse: data null/empty");
+            return null;
         }
-        if (!loggedResponseMethods) {
-            loggedResponseMethods = true;
-            StringBuilder sb = new StringBuilder();
-            for (Method m : Response.class.getMethods()) {
-                sb.append(m.getName()).append('(').append(m.getParameterTypes().length).append("),");
-            }
-            log("e", "No audioResponse match. Response methods: " + sb);
-        }
-        return null;
+        log("d", "audioResponse: Response.bytes len=" + data.length);
+        return Response.bytes(200, "audio/mpeg", data);
     }
 
     private void registerLanguagesHandler(final TweakContext ctx, final String host, final String path) {
