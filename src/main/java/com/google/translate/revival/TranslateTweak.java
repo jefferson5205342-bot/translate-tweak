@@ -1,5 +1,6 @@
 package com.google.translate.revival;
 
+import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
@@ -16,6 +17,8 @@ import net.ple.sdk.TweakContext;
 
 public class TranslateTweak extends AbstractTweak {
 
+    private static final String TAG = "PLE_TTS";
+
     private static final int CONNECT_TIMEOUT_MS = 2500;
     private static final int READ_TIMEOUT_MS = 3000;
 
@@ -27,16 +30,6 @@ public class TranslateTweak extends AbstractTweak {
     private static final String[] DIRECT_BASES = {
         "https://clients5.google.com/translate_a/single",
         "https://translate.googleapis.com/translate_a/single"
-    };
-
-    private static final String[] TTS_BASES = {
-        "https://translate.google.com/translate_tts",
-        "https://translate.googleapis.com/translate_tts"
-    };
-
-    private static final String[] TTS_CLIENTS = {
-        "at",
-        "tw-ob"
     };
 
     private String proxyUrl = "";
@@ -133,79 +126,51 @@ public class TranslateTweak extends AbstractTweak {
                 }
                 String lang = defaultIfEmpty(request.queryParam("tl"), "");
                 if (lang.isEmpty()) {
-                    lang = defaultIfEmpty(request.queryParam("lang"), "es");
+                    lang = defaultIfEmpty(request.queryParam("lang"), "en");
                 }
                 if (text.isEmpty()) {
+                    Log.w(TAG, "Empty TTS text");
                     return Response.text("");
                 }
 
-                String iid = defaultIfEmpty(request.queryParam("iid"), "");
-                String total = defaultIfEmpty(request.queryParam("total"), "1");
-                String idx = defaultIfEmpty(request.queryParam("idx"), "0");
-                String textLen = defaultIfEmpty(request.queryParam("textlen"), String.valueOf(text.length()));
-                String prev = defaultIfEmpty(request.queryParam("prev"), "");
+                String[] probeClients = { "tw-ob", "at", "gtx" };
+                byte[] audio = null;
 
-                List<String> bases = new ArrayList<String>();
-                if (proxyUrl != null && !proxyUrl.isEmpty()) {
-                    String mappedProxy = proxyUrl.contains("/translate_a/single")
-                            ? proxyUrl.replace("/translate_a/single", "/translate_tts")
-                            : proxyUrl;
-                    bases.add(mappedProxy);
-                }
-                for (String base : TTS_BASES) {
-                    if (!bases.contains(base)) {
-                        bases.add(base);
-                    }
-                }
+                for (String client : probeClients) {
+                    try {
+                        String url = "https://translate.google.com/translate_tts"
+                                + "?ie=UTF-8"
+                                + "&client=" + encode(client)
+                                + "&tl=" + encode(lang)
+                                + "&q=" + encode(text);
 
-                for (String base : bases) {
-                    for (String client : TTS_CLIENTS) {
-                        try {
-                            String url = buildTtsUrl(base, client, text, lang, iid, total, idx, textLen, prev);
-                            byte[] audio = fetchBytes(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, "audio/mpeg,*/*");
-                            if (audio != null && audio.length > 128 && !looksLikeHtmlOrJson(audio)) {
-                                Response resp = audioResponse(audio);
-                                if (resp != null) {
-                                    return resp;
-                                }
-                            }
-                        } catch (Exception ignored) {
+                        byte[] candidate = fetchBytes(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, "audio/mpeg,*/*");
+                        if (candidate != null && candidate.length > 128 && !looksLikeHtmlOrJson(candidate)) {
+                            audio = candidate;
+                            Log.d(TAG, "OK client=" + client + " bytes=" + candidate.length);
+                            break;
                         }
+                        int len = (candidate == null) ? -1 : candidate.length;
+                        Log.w(TAG, "REJECT client=" + client + " len=" + len);
+                    } catch (Exception e) {
+                        Log.e(TAG, "ERR client=" + client + ": " + e.getMessage());
                     }
                 }
+
+                if (audio == null) {
+                    return Response.text("");
+                }
+
+                Response resp = audioResponse(audio);
+                if (resp != null) {
+                    Log.d(TAG, "audioResponse OK");
+                    return resp;
+                }
+
+                Log.e(TAG, "audioResponse returned NULL");
                 return Response.text("");
             }
         });
-    }
-
-    private String buildTtsUrl(
-            final String base,
-            final String client,
-            final String text,
-            final String lang,
-            final String iid,
-            final String total,
-            final String idx,
-            final String textLen,
-            final String prev) throws Exception {
-        String sep = base.contains("?") ? "&" : "?";
-        StringBuilder sb = new StringBuilder();
-        sb.append(base).append(sep)
-          .append("ie=utf-8")
-          .append("&client=").append(encode(client))
-          .append("&q=").append(encode(text))
-          .append("&tl=").append(encode(lang))
-          .append("&total=").append(encode(total))
-          .append("&idx=").append(encode(idx))
-          .append("&textlen=").append(encode(textLen));
-
-        if (iid != null && !iid.isEmpty()) {
-            sb.append("&iid=").append(encode(iid));
-        }
-        if (prev != null && !prev.isEmpty()) {
-            sb.append("&prev=").append(encode(prev));
-        }
-        return sb.toString();
     }
 
     private boolean looksLikeHtmlOrJson(final byte[] data) {
@@ -462,7 +427,7 @@ public class TranslateTweak extends AbstractTweak {
     }
 
     private Response audioResponse(final byte[] data) {
-        String[] candidateNames = { "bytes", "binary", "audio", "mp3", "raw" };
+        String[] candidateNames = { "bytes", "binary", "audio", "mp3", "raw", "fromBytes", "body", "content", "data" };
         try {
             for (String name : candidateNames) {
                 for (Method m : Response.class.getMethods()) {
@@ -472,6 +437,12 @@ public class TranslateTweak extends AbstractTweak {
                     Class<?>[] params = m.getParameterTypes();
                     if (params.length == 2 && params[0] == byte[].class && params[1] == String.class) {
                         Object resp = m.invoke(null, data, "audio/mpeg");
+                        if (resp instanceof Response) {
+                            return (Response) resp;
+                        }
+                    }
+                    if (params.length == 2 && params[0] == String.class && params[1] == byte[].class) {
+                        Object resp = m.invoke(null, "audio/mpeg", data);
                         if (resp instanceof Response) {
                             return (Response) resp;
                         }
