@@ -26,6 +26,8 @@ public class TranslateTweak extends AbstractTweak {
         "translate.google.com"
     };
 
+    private static final String VOICE_SEARCH_HOST = "www.google.com";
+
     private static final String[] DIRECT_BASES = {
         "https://clients5.google.com/translate_a/single",
         "https://translate.googleapis.com/translate_a/single"
@@ -47,6 +49,8 @@ public class TranslateTweak extends AbstractTweak {
             registerTtsHandler(ctx, host, "/translate_tts");
             registerNoopHandler(ctx, host, "/gen204");
         }
+
+        registerVoiceSearchHandlers(ctx, VOICE_SEARCH_HOST);
     }
 
     private void loadSettings(final TweakContext ctx) {
@@ -66,6 +70,79 @@ public class TranslateTweak extends AbstractTweak {
                 fallbackLegacy = (Boolean) value;
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    private void registerVoiceSearchHandlers(final TweakContext ctx, final String host) {
+        final Handler voiceHandler = new Handler() {
+            @Override
+            public Response handle(Request request) {
+                String path = safePath(request);
+                String method = safeMethod(request);
+                String pair = safeQueryParam(request, "pair");
+                log("w", "VOICE_SEARCH " + method + " " + path + " pair=" + pair);
+
+                if ("/m/voice-search/down".equals(path)) {
+                    Response resp = Response.status(204);
+                    return resp != null ? resp : Response.text("");
+                }
+                return Response.text("");
+            }
+        };
+
+        // Si el router de tu SDK ya trata "/m/voice-search/" como prefijo y lanza
+        // "Duplicate route" al agregar /down y /up, deja solo las dos primeras líneas.
+        ctx.router().get(host, "/m/voice-search/", voiceHandler);
+        ctx.router().post(host, "/m/voice-search/", voiceHandler);
+        safeRegisterSubRoute(ctx, host, "/m/voice-search/down", voiceHandler);
+        safeRegisterSubRoute(ctx, host, "/m/voice-search/up", voiceHandler);
+    }
+
+    private void safeRegisterSubRoute(
+            final TweakContext ctx, final String host, final String path, final Handler handler) {
+        try {
+            ctx.router().get(host, path, handler);
+        } catch (IllegalArgumentException ignored) {
+        }
+        try {
+            ctx.router().post(host, path, handler);
+        } catch (IllegalArgumentException ignored) {
+        }
+    }
+
+    private String safePath(final Request request) {
+        if (request == null) {
+            return "";
+        }
+        try {
+            Method m = request.getClass().getMethod("path");
+            Object out = m.invoke(request);
+            return out instanceof String ? (String) out : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private String safeMethod(final Request request) {
+        if (request == null) {
+            return "";
+        }
+        try {
+            return defaultIfEmpty(request.method(), "");
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private String safeQueryParam(final Request request, final String key) {
+        if (request == null || key == null) {
+            return "";
+        }
+        try {
+            String val = request.queryParam(key);
+            return val != null ? val : "";
+        } catch (Exception ignored) {
+            return "";
         }
     }
 
